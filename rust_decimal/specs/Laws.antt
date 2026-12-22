@@ -6,8 +6,11 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌
 from Rattle.rust_decimal.specs.Rounding use fit, fit_from, half_even, limit, max_scale
 from RattleGenerated.Prelude use min
 from native.Bool use eqb, ltb
-from native.Nat use div-lt_iff_lt-mul, mod-eq_of_lt, mul-le-mul, pow-le-pow_right
-from Rattle.rust_decimal.specs.Arithmetic use fitted, order, product, signed, whole
+from native.Nat use
+    div-add-mod, div-add-mod', div-lt_iff_lt-mul, mod-lt, le_of_mul-le-mul_right, mod-eq_of_lt, mul-le-mul,
+    mul-le-mul_left,
+    mul-le-mul_right, pow-add, pow-le-pow_right
+from Rattle.rust_decimal.specs.Arithmetic use Near, fitted, order, product, signed, whole
 from std.Bool use beq, xor
 from std.Bool use not, ◌&&◌, ◌||◌
 from std.Logic use inl, inr, ◌⊎◌
@@ -18,7 +21,7 @@ from native.List use replicate
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Bool use false, true
 from std.Option use Option, none, some
-from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- The powers of 10 that the code uses fit in 256 bits.
 pub ten_small : (i : ℕ) → i ≤ 60 → 10 ^ i < 2 ^ 255
@@ -187,3 +190,120 @@ quotient_small n m positive small fits =
     let most : 2 ^ 96 * m ≤ 2 ^ 96 * (2 ^ 96 - 1) =
       mul-le-mul {n₁ = 2 ^ 96} {m₁ = m} {n₂ = 2 ^ 96} {m₂ = 2 ^ 96 - 1} (omega) (omega only (small)) in
     omega only (under, most)
+
+
+-- Division: m * a is b to within a half of a
+
+pub near_exact : (m a b : ℕ) → m * a ≡ b → Near m a b
+near_exact m a b e = (omega only (e), omega only (e))
+
+pub near_floor : (q r a b : ℕ) → q * a + r ≡ b → 2 * r ≤ a → Near q a b
+near_floor q r a b e h = (omega only (e, h), omega only (e, h))
+
+pub near_up : (q r a b : ℕ) → q * a + r ≡ b → r < a → a ≤ 2 * r → Near (q + 1) a b
+near_up q r a b e h k =
+    let s : (q + 1) * a ≡ q * a + a = grind in
+    (omega only (e, h, k, s), omega only (e, h, k, s))
+
+pub near_scale : (m a b c : ℕ) → Near m a b → Near m (a * c) (b * c)
+near_scale m a b c h =
+    let x : 2 * (m * a) * c ≤ (2 * b + a) * c = mul-le-mul_right c h.0 in
+    let y : 2 * b * c ≤ (2 * (m * a) + a) * c = mul-le-mul_right c h.1 in
+    (grind only (x), grind only (y))
+
+pub near_coarse : (m t a b : ℕ) → 0 < t → Near (m * t) a (b * t) → Near m a b
+near_coarse m t a b positive h =
+    let up : a * 1 ≤ a * t = mul-le-mul_left a (omega only (positive)) in
+    let x : 2 * (m * a) * t ≤ (2 * b + a) * t = grind only (h.0, up) in
+    let y : 2 * b * t ≤ (2 * (m * a) + a) * t = grind only (h.1, up) in
+    (le_of_mul-le-mul_right x positive, le_of_mul-le-mul_right y positive)
+
+pub near_drop : (m j a b s : ℕ) → Near (m * 10 ^ j) a (b * 10 ^ (s + j)) → Near m a (b * 10 ^ s)
+near_drop m j a b s h =
+    let e : b * 10 ^ (s + j) ≡ b * 10 ^ s * 10 ^ j = rw (pow-add 10 s j) (grind) in
+    near_coarse m (10 ^ j) a (b * 10 ^ s) (ten_positive j) (subst (λ x. Near (m * 10 ^ j) a x) e h)
+
+pub near_limit : (q p a b : ℕ) → Near q a (b * 10) → q + 4 ≡ 10 * p → Near p a b
+near_limit q p a b h e =
+    let t : (q + 4) * a ≡ 10 * p * a = ap (λ x. x * a) e in
+    let s : 10 * (p * a) ≡ q * a + 4 * a = grind only (t) in
+    (omega only (h.0, s), omega only (h.1, s))
+
+pub near_digit_down : (n l a b : ℕ) → n * a + l ≡ b * 10 → l < a → (n % 10 < 5) ⊎ ((n % 10 ≡ 5) × (l ≡ 0))
+    → Near (n / 10) a b
+near_digit_down n l a b e small way =
+    let parts : n * a ≡ 10 * (n / 10 * a) + n % 10 * a = grind only (ap (λ t. t * a) (div-add-mod n 10)) in
+    elim way [
+      inl low ↦
+        let d : n % 10 * a ≤ 4 * a = mul-le-mul_right a (omega only (low)) in
+        (omega only (e, small, parts, d), omega only (e, small, parts, d))
+    | inr half ↦
+        let d : n % 10 * a ≡ 5 * a = ap (λ t. t * a) half.0 in
+        (omega only (e, half.1, parts, d), omega only (e, half.1, parts, d)) ]
+
+pub near_digit_up : (n l a b : ℕ) → n * a + l ≡ b * 10 → l < a → 5 ≤ n % 10 → Near (n / 10 + 1) a b
+near_digit_up n l a b e small high =
+    let parts : n * a ≡ 10 * (n / 10 * a) + n % 10 * a = grind only (ap (λ t. t * a) (div-add-mod n 10)) in
+    let low : 5 * a ≤ n % 10 * a = mul-le-mul_right a high in
+    let top : n % 10 * a ≤ 9 * a = mul-le-mul_right a (omega) in
+    let s : (n / 10 + 1) * a ≡ n / 10 * a + a = grind in
+    (omega only (e, small, parts, low, top, s), omega only (e, small, parts, low, top, s))
+
+-- The equation of the division's loop, at the scale of the quotient
+pub at_scale : (q r m2 m1 s1 s2 level : ℕ) → s2 ≤ 28 → s1 + 28 - s2 ≤ level → 28 ≤ level
+    → q * m2 + r ≡ m1 * 10 ^ (level - (s1 + 28 - s2))
+    → q * (m2 * 10 ^ s1) + r * 10 ^ s1 ≡ m1 * 10 ^ (s2 + (level - 28))
+at_scale q r m2 m1 s1 s2 level most above high e =
+    let ex : s2 + (level - 28) ≡ (level - (s1 + 28 - s2)) + s1 = omega only (most, above, high) in
+    let p : 10 ^ (s2 + (level - 28)) ≡ 10 ^ (level - (s1 + 28 - s2)) * 10 ^ s1 =
+      ap (λ x. 10 ^ x) ex ∙ pow-add 10 (level - (s1 + 28 - s2)) s1 in
+    let m : (q * m2 + r) * 10 ^ s1 ≡ m1 * 10 ^ (level - (s1 + 28 - s2)) * 10 ^ s1 = ap (λ x. x * 10 ^ s1) e in
+    rw p (grind only (m))
+
+-- A step of the loop keeps its equation
+pub div_step : (q r m2 m1 j k x y : ℕ) → q * m2 + r ≡ m1 * 10 ^ j → r * 10 ^ k ≡ x * m2 + y
+    → (q * 10 ^ k + x) * m2 + y ≡ m1 * 10 ^ (j + k)
+div_step q r m2 m1 j k x y e f =
+    let m : (q * m2 + r) * 10 ^ k ≡ m1 * 10 ^ j * 10 ^ k = ap (λ t. t * 10 ^ k) e in
+    rw (pow-add 10 j k) (grind only (m, f))
+
+-- Dropping j zeros from the end of the quotient keeps it near
+pub near_divide : (m p j k a b s : ℕ) → p ≡ 10 ^ j → j ≤ k → m % p ≡ 0 → Near m a (b * 10 ^ (s + k))
+    → Near (m / p) a (b * 10 ^ (s + (k - j)))
+near_divide m p j k a b s pj le none_left h =
+    let parts = div-add-mod' m p in
+    let back : m / p * 10 ^ j ≡ m = rw (← pj) (omega only (parts, none_left)) in
+    let ex : s + k ≡ (s + (k - j)) + j = omega only (le) in
+    near_drop (m / p) j a b (s + (k - j))
+      (subst (λ x. Near x a (b * 10 ^ ((s + (k - j)) + j))) (sym back) (subst (λ y. Near m a (b * 10 ^ y)) ex h))
+
+-- A quotient and a remainder put back together
+pub split_of : (x m e l : ℕ) → e ≡ x / m → l ≡ x % m → x ≡ e * m + l
+split_of x m e l ee ll = rw (ee, ll) (sym (div-add-mod' x m))
+
+-- An exact quotient brought up to scale 0
+pub exact_up : (f m2 m1 s1 s2 : ℕ) → s1 ≤ s2 → f * m2 ≡ m1
+    → Near (f * 10 ^ (s2 - s1)) (m2 * 10 ^ s1) (m1 * 10 ^ (s2 + 0))
+exact_up f m2 m1 s1 s2 le e =
+    let p : 10 ^ (s2 + 0) ≡ 10 ^ (s2 - s1) * 10 ^ s1 =
+      ap (λ x. 10 ^ x) (omega only (le)) ∙ pow-add 10 (s2 - s1) s1 in
+    let m : f * m2 * (10 ^ (s2 - s1) * 10 ^ s1) ≡ m1 * (10 ^ (s2 - s1) * 10 ^ s1) =
+      ap (λ x. x * (10 ^ (s2 - s1) * 10 ^ s1)) e in
+    near_exact (f * 10 ^ (s2 - s1)) (m2 * 10 ^ s1) (m1 * 10 ^ (s2 + 0)) (rw p (grind only (m)))
+
+-- One scale less: the quotient has one digit fewer
+pub ten_more : (m1 s2 level : ℕ) → 29 ≤ level → m1 * 10 ^ (s2 + (level - 28)) ≡ m1 * 10 ^ (s2 + (level - 1 - 28)) * 10
+ten_more m1 s2 level high =
+    let ex : s2 + (level - 28) ≡ (s2 + (level - 1 - 28)) + 1 = omega only (high) in
+    rw (ap (λ x. 10 ^ x) ex ∙ pow-add 10 (s2 + (level - 1 - 28)) 1) (grind)
+
+pub lt_scale : (l m c : ℕ) → l < m → 0 < c → l * c < m * c
+lt_scale l m c less positive =
+    let x : (l + 1) * c ≤ m * c = mul-le-mul_right c (omega only (less)) in
+    grind only (x, positive)
+
+pub half_scale : (r m c : ℕ) → r + r ≤ m → 2 * (r * c) ≤ m * c
+half_scale r m c h = let x : (r + r) * c ≤ m * c = mul-le-mul_right c h in grind only (x)
+
+pub twice_scale : (r m c : ℕ) → m ≤ r + r → m * c ≤ 2 * (r * c)
+twice_scale r m c h = let x : m * c ≤ (r + r) * c = mul-le-mul_right c h in grind only (x)

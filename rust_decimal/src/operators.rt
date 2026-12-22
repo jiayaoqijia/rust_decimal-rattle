@@ -74,6 +74,10 @@ impl Mul for Decimal {
 impl Div for Decimal {
     type Output = Decimal;
 
+    ghost gives = {
+        λ a b result. specs.Quotient a.mantissa a.scale b.mantissa b.scale result.mantissa result.scale
+    };
+
     fn div(self, other: Decimal) -> Decimal
         panics_only_if { ⊤ }
     {
@@ -151,6 +155,10 @@ impl MulAssign for Decimal {
 }
 
 impl DivAssign for Decimal {
+    ghost gives = {
+        λ a b after. specs.Quotient a.mantissa a.scale b.mantissa b.scale after.mantissa after.scale
+    };
+
     fn div_assign(&mut self, other: Decimal)
         panics_only_if { ⊤ }
     {

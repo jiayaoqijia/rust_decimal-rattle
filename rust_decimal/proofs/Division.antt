@@ -1,0 +1,213 @@
+-- Copyright 2026 The rust_decimal-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The quotient of `checked_div` is the exact one to half a unit of its last place.
+from RattleGenerated.Prelude use ThisTarget
+mod Division {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+use Rattle.rust_decimal.crate.needs {𝓁} as needs
+from Rattle.rust_decimal.specs use Near, Quotient
+from Rattle.rust_decimal.specs.Laws use
+    at_scale, div_step, exact_up, half_scale, lt_scale, near_digit_down, near_digit_up, near_divide, near_floor,
+    near_limit, near_up, split_of, ten_more, ten_positive, twice_scale
+from native.Nat use mod-lt, mul-le-mul, pow-le-pow_right
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub division-finish-returns : needs.division-finish-returns-goal
+division-finish-returns known =
+    let a = known.args.a in
+    let b = known.args.b in
+    let h0 : Quotient a.mantissa a.scale b.mantissa b.scale known.eights.mantissa known.eights.k =
+      known.eights.invariant.4 in
+    let h1 : Quotient a.mantissa a.scale b.mantissa b.scale known.after-if-k-ge4.mantissa known.after-if-k-ge4.k =
+      elim known.after-if-k-ge4.branch [
+        inl way ↦
+          let mm : known.after-if-k-ge4.mantissa ≡ known.eights.mantissa / 10000 =
+            omega only (way.mantissa-is, way.mantissa.is) in
+          let kk : known.after-if-k-ge4.k ≡ known.eights.k - 4 = omega only (way.k-is, way.k-2.is) in
+          rw (mm, kk) (near_divide known.eights.mantissa 10000 4 known.eights.k _ _ _ refl
+            way.if-k-ge4.is way.if-mantissa-eq0-then-k-ge4.is h0)
+      | inr way ↦ rw (way.mantissa-is, way.k-is) h0 ] in
+    let h2 : Quotient a.mantissa a.scale b.mantissa b.scale known.after-if-k-ge2.mantissa known.after-if-k-ge2.k =
+      elim known.after-if-k-ge2.branch [
+        inl way ↦
+          let mm : known.after-if-k-ge2.mantissa ≡ known.after-if-k-ge4.mantissa / 100 =
+            omega only (way.mantissa-is, way.mantissa.is) in
+          let kk : known.after-if-k-ge2.k ≡ known.after-if-k-ge4.k - 2 = omega only (way.k-is, way.k-2.is) in
+          rw (mm, kk) (near_divide known.after-if-k-ge4.mantissa 100 2 known.after-if-k-ge4.k _ _ _ refl
+            way.if-k-ge2.is way.if-mantissa-eq0-then-k-ge2.is h1)
+      | inr way ↦ rw (way.mantissa-is, way.k-is) h1 ] in
+    elim known.after-if-k-ge1.branch [
+      inl way ↦
+        let mm : known.after-if-k-ge1.mantissa ≡ known.after-if-k-ge2.mantissa / 10 =
+          omega only (way.mantissa-is, way.mantissa.is) in
+        let kk : known.after-if-k-ge1.k ≡ known.after-if-k-ge2.k - 1 = omega only (way.k-is, way.k-2.is) in
+        rw (mm, kk) (near_divide known.after-if-k-ge2.mantissa 10 1 known.after-if-k-ge2.k _ _ _ refl
+          way.if-k-ge1.is way.if-mantissa-eq0-then-k-ge1.is h2)
+    | inr way ↦ rw (way.mantissa-is, way.k-is) h2 ]
+
+-- The first division is exact, and the quotient is brought up to scale 0
+pub division-impl-Decimal-checked_div-returns-then-rest-eq0-clause-quotient :
+    needs.division-impl-Decimal-checked_div-returns-then-rest-eq0-clause-quotient-goal
+division-impl-Decimal-checked_div-returns-then-rest-eq0-clause-quotient known =
+    let m1 = known.args.self.mantissa in
+    let m2 = known.args.other.mantissa in
+    let s1 = known.args.self.scale in
+    let s2 = known.args.other.scale in
+    let f = known.after-if-mantissa.value-field-0 in
+    let exact : f * m2 ≡ m1 =
+      elim known.after-if-mantissa.branch [
+        inl way ↦
+          let e = split_of m1 m2 f known.after-if-mantissa.value-field-1
+            (rw (← way.a.is, ← way.d.is) way.value-field-0-is) (rw (← way.a.is, ← way.d.is) way.value-field-1-is) in
+          omega only (e, known.if-rest-eq0.is)
+      | inr way ↦
+          let e = split_of m1 m2 f known.after-if-mantissa.value-field-1 way.value-field-0-is way.value-field-1-is in
+          omega only (e, known.if-rest-eq0.is) ] in
+    let top : s2 ≤ 28 = grind_qf only (known.ranges.other-invariant) in
+    let p_small : 10 ^ (s2 - s1) ≤ 10 ^ 28 =
+      pow-le-pow_right {n = 10} (omega) {i = s2 - s1} {j = 28} (omega only (top)) in
+    let product_small : f * 10 ^ (s2 - s1) ≤ 2 ^ 128 * 10 ^ 28 =
+      mul-le-mul {n₁ = f} {m₁ = 10 ^ (s2 - s1)} {n₂ = 2 ^ 128} {m₂ = 10 ^ 28} (omega only (known.ranges-first.first))
+        p_small in
+    let value : known.to_u128.result ≡ f * 10 ^ (s2 - s1) =
+      known.to_u128.ensures.value ∙ known.mul-v.ensures.value
+      ∙ rw (known.wide.ensures.value, known.power.ensures.value) (omega only (product_small)) in
+    rw value (exact_up f m2 m1 s1 s2 (omega only (known.if-scale-scale.is)) exact)
+
+-- A step of the loop on a remainder of 0
+pub division-impl-Decimal-checked_div-prove : needs.division-impl-Decimal-checked_div-prove-goal
+division-impl-Decimal-checked_div-prove known =
+    let inv = known.loop-going.invariant in
+    let l0 = known.args.self.scale + 28 - known.args.other.scale in
+    let k = known.if-level-lt9.k in
+    let e = div_step known.loop-going.q known.loop-going.r known.args.other.mantissa known.args.self.mantissa
+      (known.loop-going.level - l0) k 0 0 inv.6 (rw known.if-r-eq0.is (omega)) in
+    let ex : known.level-2.result - l0 ≡ (known.loop-going.level - l0) + k = omega only (known.level-2.is, inv.5) in
+    rw (known.next.is, known.ten.ensures.value, known.if-r-eq0.is, ex) (grind only (e))
+
+-- A step of the loop that adds digits
+pub division-impl-Decimal-checked_div-prove-else-k-eq0 : needs.division-impl-Decimal-checked_div-prove-else-k-eq0-goal
+division-impl-Decimal-checked_div-prove-else-k-eq0 known =
+    let inv = known.loop-going.invariant in
+    let m2 = known.args.other.mantissa in
+    let l0 = known.args.self.scale + 28 - known.args.other.scale in
+    let k = known.in-Some.field-0 in
+    let extra = known.if-m2-lt4294967296.value-field-0 in
+    let left = known.if-m2-lt4294967296.value-field-1 in
+    let split : known.scaled.result ≡ extra * m2 + left =
+      elim known.if-m2-lt4294967296.branch [
+        inl way ↦ rw (← way.s.is, ← way.d.is) (split_of way.s.result way.d.result extra left way.value-field-0-is
+          way.value-field-1-is)
+      | inr way ↦ split_of known.scaled.result m2 extra left way.value-field-0-is way.value-field-1-is ] in
+    let f : known.loop-going.r * 10 ^ k ≡ extra * m2 + left =
+      rw (← known.ten-p.ensures.value, ← known.scaled.is) split in
+    let e = div_step known.loop-going.q known.loop-going.r m2 known.args.self.mantissa
+      (known.loop-going.level - l0) k extra left inv.6 f in
+    let ex : known.level-2.result - l0 ≡ (known.loop-going.level - l0) + k = omega only (known.level-2.is, inv.5) in
+    let nx : known.next.result ≡ known.loop-going.q * 10 ^ k + extra =
+      rw (← known.ten-p.ensures.value) (omega only (known.next.is)) in
+    rw (nx, ex) e
+
+-- One digit too many: it is dropped and rounded half to even
+pub division-impl-Decimal-checked_div-finish-requires-clause-near :
+    needs.division-impl-Decimal-checked_div-finish-requires-clause-near-goal
+division-impl-Decimal-checked_div-finish-requires-clause-near known _ =
+    let inv = known.loop-going.invariant in
+    let m1 = known.args.self.mantissa in
+    let m2 = known.args.other.mantissa in
+    let s1 = known.args.self.scale in
+    let s2 = known.args.other.scale in
+    let l0 = s1 + 28 - s2 in
+    let k = known.in-Some.field-0 in
+    let extra = known.if-m2-lt4294967296.value-field-0 in
+    let left = known.if-m2-lt4294967296.value-field-1 in
+    let level = known.level-2.result in
+    let n = known.next.result in
+    let positive : 0 < m2 = omega only (inv.2) in
+    let split : known.scaled.result ≡ extra * m2 + left =
+      elim known.if-m2-lt4294967296.branch [
+        inl way ↦ rw (← way.s.is, ← way.d.is) (split_of way.s.result way.d.result extra left way.value-field-0-is
+          way.value-field-1-is)
+      | inr way ↦ split_of known.scaled.result m2 extra left way.value-field-0-is way.value-field-1-is ] in
+    let small : left < m2 =
+      elim known.if-m2-lt4294967296.branch [
+        inl way ↦
+          let x = mod-lt way.s.result {m = way.d.result} (omega only (way.d.is, positive)) in
+          omega only (x, way.value-field-1-is, way.d.is)
+      | inr way ↦ let x = mod-lt known.scaled.result {m = m2} positive in omega only (x, way.value-field-1-is) ] in
+    let f : known.loop-going.r * 10 ^ k ≡ extra * m2 + left =
+      rw (← known.ten-p.ensures.value, ← known.scaled.is) split in
+    let e = div_step known.loop-going.q known.loop-going.r m2 m1 (known.loop-going.level - l0) k extra left inv.6 f in
+    let ex : level - l0 ≡ (known.loop-going.level - l0) + k = omega only (known.level-2.is, inv.5) in
+    let nx : n ≡ known.loop-going.q * 10 ^ k + extra = rw (← known.ten-p.ensures.value) (omega only (known.next.is)) in
+    let step : n * m2 + left ≡ m1 * 10 ^ (level - l0) = rw (nx, ex) e in
+    let top : s2 ≤ 28 = grind_qf only (known.ranges.other-invariant) in
+    let high : 29 ≤ level = known.if-level-lt29.is in
+    let above : l0 ≤ level = omega only (known.level-2.is, inv.5) in
+    let c = 10 ^ s1 in
+    let b = m1 * 10 ^ (s2 + (level - 1 - 28)) in
+    let whole : n * (m2 * c) + left * c ≡ b * 10 =
+      at_scale n left m2 m1 s1 s2 level top above (omega only (high)) step ∙ ten_more m1 s2 level high in
+    let less : left * c < m2 * c = lt_scale left m2 c small (ten_positive s1) in
+    elim known.if-up.branch [
+      inl way ↦
+        let five : 5 ≤ n % 10 =
+          elim known.after-if-digit-gt5.branch [
+            inl w ↦ elim w.after-if-digit-gt5-then-next.branch [
+                inl v ↦ omega only (v.if-digit-gt5.is, known.digit.is)
+              | inr v ↦ omega only (v.if-digit-eq5.is, known.digit.is) ]
+          | inr w ↦ absurd (grind_qf only (w.up-is, way.if-up.is)) ] in
+        rw (way.value-is, known.base.is) (near_digit_up n (left * c) (m2 * c) b whole less five)
+    | inr way ↦
+        let low : (n % 10 < 5) ⊎ ((n % 10 ≡ 5) × (left * c ≡ 0)) =
+          elim known.after-if-digit-gt5.branch [
+            inl w ↦ absurd (grind_qf only (w.up-is, way.if-up.is))
+          | inr w ↦ elim w.not-then-digit-eq5.branch [
+                inl v ↦ inl (omega only (w.if-digit-gt5.is, v.if-digit-eq5.is, known.digit.is))
+              | inr v ↦ inr (omega only (v.if-digit-eq5.is, known.digit.is), rw v.if-left-ne0.is (omega)) ] ] in
+        rw (way.value-is, known.base.is) (near_digit_down n (left * c) (m2 * c) b whole less low) ]
+
+-- No more digits fit: the quotient is rounded half to even on the remainder
+pub division-impl-Decimal-checked_div-finish-2-requires-clause-near :
+    needs.division-impl-Decimal-checked_div-finish-2-requires-clause-near-goal
+division-impl-Decimal-checked_div-finish-2-requires-clause-near known h28 =
+    let inv = known.loop-going.invariant in
+    let m1 = known.args.self.mantissa in
+    let m2 = known.args.other.mantissa in
+    let s1 = known.args.self.scale in
+    let s2 = known.args.other.scale in
+    let q = known.loop-going.q in
+    let r = known.loop-going.r in
+    let level = known.loop-going.level in
+    let c = 10 ^ s1 in
+    let top : s2 ≤ 28 = grind_qf only (known.ranges.other-invariant) in
+    let at = at_scale q r m2 m1 s1 s2 level top inv.5 in
+    let less : r * c < m2 * c = lt_scale r m2 c inv.2 (ten_positive s1) in
+    elim known.after-if-r-ne0.branch [
+      inl way ↦
+        let over : m2 ≤ r + r =
+          elim way.after-if-m2-r.branch [ inl v ↦ omega only (v.if-m2-r.is) | inr v ↦ omega only (v.if-r-m2.is) ] in
+        let up28 : 28 ≤ level → Near (q + 1) (m2 * c) (m1 * 10 ^ (s2 + (level - 28))) =
+          λ h. near_up q (r * c) (m2 * c) _ (at h inv.6) less (twice_scale r m2 c over) in
+        elim way.if-q.branch [
+          inl v ↦
+            let high : 29 ≤ level = v.if-level-lt29-then-q.is in
+            let near = up28 (omega only (high)) in
+            let near' = subst (λ x. Near (q + 1) (m2 * c) x) (ten_more m1 s2 level high) near in
+            let p : Near way.if-q.q (m2 * c) (m1 * 10 ^ (s2 + (level - 1 - 28))) =
+              near_limit (q + 1) way.if-q.q (m2 * c) _ near' (omega only (way.q.is, v.if-q.is, v.q-is)) in
+            rw (way.q-is, way.level-is, v.level-is, v.level-2.is) p
+        | inr v ↦
+            rw (way.q-is, way.level-is, v.q-is, v.level-is, way.q.is)
+              (up28 (rw (← v.level-is, ← way.level-is) h28)) ]
+    | inr way ↦
+        let half : r + r ≤ m2 =
+          elim way.not-then-r-ne0.branch [
+            inl v ↦ omega only (v.if-r-ne0.is)
+          | inr (inl v) ↦ v.if-m2-r.is
+          | inr (inr v) ↦ omega only (v.if-r-m2.is) ] in
+        let h : 28 ≤ level = rw (← way.level-is) h28 in
+        rw (way.q-is, way.level-is) (near_floor q (r * c) (m2 * c) _ (at h inv.6) (half_scale r m2 c half)) ]

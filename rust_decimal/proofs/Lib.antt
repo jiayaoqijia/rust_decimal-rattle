@@ -7,11 +7,18 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 
+pub mod Division
 pub mod Order
 pub mod Product
 pub mod Text
 
 from Rattle.core.specs.Lemmas.Auto use auto
+pub from Rattle.rust_decimal.crate.proofs.Division use
+    division-finish-returns, division-impl-Decimal-checked_div-prove,
+    division-impl-Decimal-checked_div-prove-else-k-eq0,
+    division-impl-Decimal-checked_div-returns-then-rest-eq0-clause-quotient,
+    division-impl-Decimal-checked_div-finish-requires-clause-near,
+    division-impl-Decimal-checked_div-finish-2-requires-clause-near
 pub from Rattle.rust_decimal.crate.proofs.Order use impl-Decimal-cmp-returns
 pub from Rattle.rust_decimal.crate.proofs.Product use
     arithmetic-impl-Decimal-checked_mul-returns, arithmetic-impl-Decimal-checked_mul-returns-then-mantissa,
