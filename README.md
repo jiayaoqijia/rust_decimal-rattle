@@ -14,7 +14,7 @@
   <a href="#formal-verification"><img src="https://img.shields.io/badge/proofs-machine--checked-brightgreen" alt="proofs: machine-checked" /></a>
   <img src="https://img.shields.io/badge/unsafe-one%20block%2C%20proved-brightgreen" alt="unsafe: one block, proved" />
   <img src="https://img.shields.io/badge/axioms-none-brightgreen" alt="axioms: none" />
-  <a href="#tests"><img src="https://img.shields.io/badge/tested%20against%20rust__decimal%201.43.0-480%2C000%20cases-blue" alt="tested against rust_decimal 1.43.0: 480,000 cases" /></a>
+  <a href="#tests"><img src="https://img.shields.io/badge/tested%20against%20rust__decimal%201.43.0-600%2C000%20cases-blue" alt="tested against rust_decimal 1.43.0: 600,000 cases" /></a>
   <a href="#security"><img src="https://img.shields.io/badge/status-research%2C%20unaudited-orange" alt="status: research, unaudited" /></a>
 </p>
 
@@ -45,10 +45,12 @@
 > nobody has audited this code for security. The interface may change without notice.
 
 > [!IMPORTANT]
-> **Proved:** making decimals, `checked_add`, `checked_sub`, `checked_mul`, the order, `round_dp` with every rounding
-> strategy, and `to_string`, each against a definition in whole numbers, for every input. **Tested, but not proved:**
-> `checked_div` and reading a decimal from text, which are proved only to end without overflow. **Missing:** `%`,
-> the operators `+ - * /` that panic, scientific notation, and the maths of the feature `maths`. The
+> **Proved:** making decimals, from integers too; `checked_add`, `checked_sub`, `checked_mul` and the operators `+`,
+> `-`, `*`, `+=`, `-=`, `*=` and unary `-`, which panic only where the checked form gives `None`; `Ord`, `PartialOrd`
+> and `==`; `round_dp` with every rounding strategy, `trunc`, `fract`, `normalize`, `to_i64`, `to_u64`, `to_i128`,
+> `to_u128` and `to_string`. Each is proved against a definition in whole numbers, for every input. **Tested, but not
+> proved:** `checked_div`, `/` and `/=`, and reading a decimal from text, which are proved only to end without
+> overflow. **Missing:** `%`, scientific notation, and the maths of the feature `maths`. The
 > [whole list](#what-is-missing) is below.
 
 `rust_decimal` is the Rust crate for amounts of money and other numbers that must not lose a cent to binary fractions: a
@@ -61,8 +63,11 @@ the largest scale where it fits, and the same for the product, the rounding to a
 use rust_decimal::{Decimal, RoundingStrategy};
 
 let price = Decimal::new(1999, 2);                                                   // 19.99
-let total = price.checked_mul(Decimal::new(3, 0)).unwrap();                          // 59.97
-println!("{}", total.checked_add(Decimal::new(5, 3)).unwrap().to_string());          // 59.975
+let mut total = price * Decimal::from(3);                                            // 59.97
+total += Decimal::new(5, 3);
+println!("{}", total.to_string());                                                   // 59.975
+println!("{}", total > price);                                                       // true
+println!("{:?}", Decimal::new(-7505, 2).to_i64());                                   // Some(-75)
 println!("{}", Decimal::new(2675, 3).round_dp(2).to_string());                       // 2.68
 println!("{}", Decimal::new(-2675, 3).round_dp_with_strategy(2, RoundingStrategy::ToZero).to_string()); // -2.67
 println!("{}", Decimal::ONE.checked_div(Decimal::new(3, 0)).unwrap().to_string());   // 0.3333333333333333333333333333
@@ -71,12 +76,14 @@ println!("{}", Decimal::ONE.checked_div(Decimal::new(3, 0)).unwrap().to_string()
 | Claim | Basis |
 |:--|:--|
 | `checked_add`, `checked_sub` and `checked_mul` give exactly the result of the definitions in [`rust_decimal/specs`](rust_decimal/specs), with the crate's rounding, signs of zero and `None` | **Proved**, for every two decimals |
-| `cmp` and `==` order decimals by their values, and `==` is an equivalence | **Proved** |
+| `+`, `-`, `*`, `+=`, `-=` and `*=` give what the checked forms give, and panic only where those give `None` | **Proved** |
+| `cmp`, `<` and the rest, and `==` order decimals by their values, and `Ord`'s laws hold | **Proved** |
+| `From` for every integer type, `to_i64`, `to_u64`, `to_i128`, `to_u128`, `fract` and `normalize` give the crate's values | **Proved** |
 | `round_dp_with_strategy`, `round_dp`, `round`, `trunc`, `floor` and `ceil` round as each of the seven strategies says | **Proved**, for every decimal and number of places |
 | `to_string` writes the digits, the zeros, the point and the sign as the crate does | **Proved** |
 | Every decimal keeps a mantissa below 2^96 and a scale of at most 28, and nothing panics or overflows | **Proved**, except `from_parts` and `new` with a scale above 28, which panic as in the crate |
-| `checked_div` and `from_str` give the crate's answers | **Tested**, in 120,000 cases. Proved to end without overflow |
-| It gives the same answers as the Rust crate, in 480,000 cases | **Tested** |
+| `checked_div`, `/` and `from_str` give the crate's answers | **Tested**, in 160,000 cases. Proved to end without overflow |
+| It gives the same answers as the Rust crate, in 600,000 cases | **Tested** |
 | It takes less time than the Rust crate to round and to write text, and 1.7 to 3.2 times as long to add, multiply, divide and read text | **Measured**, on one machine |
 
 **Related work.** A search on GitHub found no other port of `rust_decimal` to Rattle. The arithmetic runs on the
@@ -183,11 +190,17 @@ flowchart LR
 | `scale`, `mantissa`, `is_zero`, `is_sign_negative`, `set_sign_negative`, `neg`, `abs` | The fields, as the crate gives them |
 | `checked_add`, `checked_sub` | `add_sub`: the other one where one is 0, and `0 - x` is `-x`; else the exact sum at the larger scale, rounded half to even at the largest scale where it fits, or `None` |
 | `checked_mul` | `product`: 0 where one is 0; the crate's way for two mantissas below 2^32; else `fit` of the exact product, or `None` |
-| `cmp`, `==` | The order of the two values, so `1.0 == 1.00` and `-0 == 0` |
+| `cmp`, `==`, `Ord`, `PartialOrd` | The order of the two values, so `1.0 == 1.00` and `-0 == 0`; a total order, by Rattle's lemmas on integers |
+| `+`, `-`, `*`, `+=`, `-=`, `*=` | As `checked_add`, `checked_sub` and `checked_mul`; a panic only where those give `None` |
+| unary `-` | The other sign, also for a 0, as in the crate |
+| `From<i8>` to `From<i128>`, `From<u8>` to `From<u128>` | The number at scale 0, never a negative 0; `i128` and `u128` panic only beyond 96 bits |
+| `to_i64`, `to_u64`, `to_i128`, `to_u128` | The whole part, cut toward 0, or `None` where it doesn't fit; the unsigned ones give `None` for any value whose sign is set |
+| `fract` | The digits after the point at the same scale, as `self - self.trunc()` gives them |
+| `normalize` | The same value, with no zero at the end of the digits after the point, and a 0 at scale 0 that isn't negative |
 | `round_dp_with_strategy`, `round_dp`, `round` | `rounded`: the value cut at the given place, and one more where the strategy says so; a scale at or below it is kept, and a 0 is not negative |
 | `trunc`, `floor`, `ceil` | `cut`: the whole part with the sign kept, and one more away from 0 for `floor` of a negative value and `ceil` of a positive one with a fraction |
 | `to_string`, `Display` | `text`: `-` where the sign is set, the digits with zeros in front up to the scale, and a point before the last `scale` of them |
-| `checked_div`, `from_str` | That they end, and that the decimal they give is in range |
+| `checked_div`, `/`, `/=`, `from_str` | That they end, and that the decimal they give is in range |
 
 The laws in [`rust_decimal/specs/Laws.antt`](rust_decimal/specs/Laws.antt), such as `fit_small` (a value that already
 fits is kept as it is) and `order_by_sides`, can be cited by a program that uses the library.
@@ -217,11 +230,12 @@ Lines, without comments and blank ones, in `rust_decimal` alone:
 
 | Code | Contracts and specification | Proofs |
 |--:|--:|--:|
-| 654 | 235 | 441 |
+| 865 | 344 | 492 |
 
 Rattle's default tactic closes most goals by itself, with a dozen lemmas of one or two lines each about powers of 10,
 products and rounding. By hand are the order, where the code compares two sums of words and the definition two
-integers; the three ways of the product; and the proof that the text is ASCII, so that it is a `String`.
+integers; the three ways of the product; and the proof that the text is ASCII, so that it is a `String`. The laws of
+`Ord` come from Rattle's lemmas on the order of integers, by the value at scale 28.
 
 ## Design
 
@@ -252,24 +266,22 @@ integers.
 
 | Part | Available |
 |:--|:--|
-| `Decimal` | `new`, `try_new`, `from_i128_with_scale`, `try_from_i128_with_scale`, `from_parts`, the constants `ZERO` to `MAX` and `MIN`, `scale`, `mantissa`, `is_zero`, `is_sign_negative`, `is_sign_positive`, `set_sign_negative`, `set_sign_positive`, `neg`, `abs`, `checked_add`, `checked_sub`, `checked_mul`, `checked_div`, `cmp`, `==`, `round_dp`, `round_dp_with_strategy`, `round`, `trunc`, `floor`, `ceil`, `to_string`, `Display`, `from_str` and `FromStr` |
+| `Decimal` | `new`, `try_new`, `from_i128_with_scale`, `try_from_i128_with_scale`, `from_parts`, the constants `ZERO` to `MAX` and `MIN`, `scale`, `mantissa`, `is_zero`, `is_sign_negative`, `is_sign_positive`, `set_sign_negative`, `set_sign_positive`, `neg`, `abs`, `checked_add`, `checked_sub`, `checked_mul`, `checked_div`, the operators `+ - * /`, unary `-`, `+= -= *= /=`, `cmp`, `==`, `Ord`, `PartialOrd`, `From` for the integer types, `to_i64`, `to_u64`, `to_i128`, `to_u128`, `fract`, `normalize`, `round_dp`, `round_dp_with_strategy`, `round`, `trunc`, `floor`, `ceil`, `to_string`, `Display`, `from_str` and `FromStr` |
 | `RoundingStrategy` | The seven strategies that the crate doesn't mark as deprecated |
 | `Error` | The crate's five kinds, with its texts |
 
 ### What is missing
 
-- `checked_rem` and `%`, and the operators `+`, `-`, `*`, `/`, `+=` and the like, which panic in the crate: use the
-  `checked_` forms.
+- `checked_rem`, `%` and `%=`, and the operators on references, such as `&a + &b`.
 - Scientific notation: `from_scientific`, `{:e}`, and `to_string` with a precision. Also `from_str_exact` and
   `from_str_radix`.
-- `normalize`, `fract`, `max`, `min`, `signum`, `rescale`, `round_sf`, the conversions from and to floats and other
-  integer types, `serialize` and `deserialize`.
-- The features `maths`, `serde`, `db-postgres` and the others, and `PartialOrd` and `Ord` as traits: `cmp` is a method.
+- `signum`, `rescale`, `round_sf`, `to_i32` and the other narrow conversions, `TryFrom`, the conversions from and to
+  floats, `serialize` and `deserialize`.
+- The features `maths`, `serde`, `db-postgres` and the others.
 
 ### How it differs
 
-- `trunc`, `floor`, `ceil`, `round` and the rest are methods on `&self` and `self` as in the crate, but `cmp` is a
-  method and not the trait `Ord`, and there is no `PartialOrd`.
+- `to_i64`, `to_u64`, `to_i128` and `to_u128` are methods of `Decimal` itself, not of the trait `ToPrimitive`.
 - `from_str` reads the same texts as the crate's, which takes no exponent either; `from_scientific` is missing.
 - `Error` has the crate's five kinds and texts, but no `ConversionTo` and no conversions to it.
 
@@ -313,7 +325,7 @@ help with the language and its proofs, so install them too.
 
 ## Tests
 
-The proved program replays 480,000 cases, and compares each answer with what the Rust crate 1.43.0 gave: the sign bit,
+The proved program replays 600,000 cases, and compares each answer with what the Rust crate 1.43.0 gave: the sign bit,
 the mantissa and the scale of each decimal, `None`, the bytes of each text, and the text of each error. They are
 
 - 60,000 pairs of decimals, each added, subtracted, multiplied, divided and compared: 300,000 cases;
@@ -321,14 +333,18 @@ the mantissa and the scale of each decimal, `None`, the bytes of each text, and 
   given to `round`, `trunc`, `floor` and `ceil`;
 - 60,000 texts read with `from_str`: random bytes from digits, `.`, `_`, `+`, `-`, `e` and a space; numbers of up to
   31 digits before the point and 39 after it, with `_` here and there; and the text of a decimal with more digits after
-  it, so that it has to be rounded.
+  it, so that it has to be rounded;
+- 40,000 more pairs, each given to `+`, `-`, `*` and `/` where the checked form gives a value, to `<`, `<=`, `>`,
+  `>=`, `==` and `!=`, to unary `-` and to `+=`; the first of each pair to `normalize`, `fract`, `to_i64`, `to_u64`,
+  `to_i128` and `to_u128`; and 40,000 integers made decimals with `From<i64>`, `From<u64>`, `From<i32>` and
+  `From<i128>`: 120,000 cases.
 
 The decimals are drawn so that edges come up often: 0, powers of 10, 5 × 10^k, 10^k − 1, mantissas just below 2^96 and
 below 2^32 and 2^64, scales 0, 1, 2 and 28, and both signs, a negative zero among them. The [quickstart](#quickstart)
 has the commands.
 
 <details>
-<summary><b>16 planted bugs, and the build refused each of them</b></summary>
+<summary><b>25 planted bugs, and the build refused each of them</b></summary>
 
 | Planted bug | What refused it |
 |:--|:--|
@@ -348,6 +364,15 @@ has the commands.
 | `to_string` writes one zero too few after the point | `text`, and a subtraction that could go below 0 |
 | `trunc` adds one where nothing was cut off | `cut` |
 | `floor` rounds a negative value up | `cut` |
+| `fract` keeps the sign of a 0 | the contract of `fract` |
+| `normalize` drops a digit that is a 5 | the invariant of its loop |
+| `to_i64` drops the sign of a negative whole part | the contract of `to_i64` |
+| `to_u64` takes 2^64 as fitting | the conversion to `u64` |
+| `+` subtracts | `add_sub`, at the panic of `+` |
+| `Ord` swaps the two sides | the contract of `Ord::cmp` |
+| `From<u64>` gives one more | `From`'s contract |
+| unary `-` gives the absolute value | `Neg`'s contract |
+| `*=` adds | the contract of `+` that `*=` now calls |
 
 Three more were refused too, but by a proof that no longer fit the code's shape, so they are not counted here.
 

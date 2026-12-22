@@ -34,6 +34,14 @@ fn number(token: &[u8]) -> u128 {
     n
 }
 
+fn signed(token: &[u8]) -> i128 {
+    if token[0] == b'-' {
+        -(number(&token[1..]) as i128)
+    } else {
+        number(token) as i128
+    }
+}
+
 fn decimal(token: &[u8]) -> Decimal {
     let fields: Vec<&[u8]> = token.split(|&b| b == b':').collect();
     let m = number(fields[1]);
@@ -81,8 +89,9 @@ fn main() {
     };
     let mut passed = 0;
     let mut failed = 0;
-    let names: [&[u8]; 9] = [b"add", b"sub", b"mul", b"div", b"cmp", b"text", b"round", b"whole", b"parse"];
-    let mut by_op = [0usize; 9];
+    let names: [&[u8]; 12] =
+        [b"add", b"sub", b"mul", b"div", b"cmp", b"text", b"round", b"whole", b"parse", b"ops", b"conv", b"from"];
+    let mut by_op = [0usize; 12];
     for line in data.split(|&b| b == b'\n') {
         if line.is_empty() {
             continue;
@@ -116,6 +125,36 @@ fn main() {
         } else if op == b"whole" {
             let a = decimal(tokens[1]);
             format!("{} {} {} {}", parts(&a.round()), parts(&a.trunc()), parts(&a.floor()), parts(&a.ceil()))
+        } else if op == b"ops" {
+            let (a, b) = (decimal(tokens[1]), decimal(tokens[2]));
+            let sum = if a.checked_add(b).is_some() { parts(&(a + b)) } else { "-".to_string() };
+            let difference = if a.checked_sub(b).is_some() { parts(&(a - b)) } else { "-".to_string() };
+            let product = if a.checked_mul(b).is_some() { parts(&(a * b)) } else { "-".to_string() };
+            let quotient = if a.checked_div(b).is_some() { parts(&(a / b)) } else { "-".to_string() };
+            let mut flags = String::new();
+            for f in [a < b, a <= b, a > b, a >= b, a == b, a != b] {
+                flags.push(if f { '1' } else { '0' });
+            }
+            let mut c = a;
+            if c.checked_add(b).is_some() {
+                c += b;
+            }
+            format!("{} {} {} {} {} {} {}", sum, difference, product, quotient, flags, parts(&-a), parts(&c))
+        } else if op == b"conv" {
+            let a = decimal(tokens[1]);
+            let text = |v: Option<String>| match v {
+                Some(t) => t,
+                None => "-".to_string(),
+            };
+            format!("{} {} {} {} {} {}", parts(&a.normalize()), parts(&a.fract()), text(a.to_i64().map(|x| x.to_string())),
+                text(a.to_u64().map(|x| x.to_string())), text(a.to_i128().map(|x| x.to_string())),
+                text(a.to_u128().map(|x| x.to_string())))
+        } else if op == b"from" {
+            let n = signed(tokens[1]) as i64;
+            let wide = signed(tokens[4]);
+            let big = if wide.unsigned_abs() < 1 << 96 { parts(&Decimal::from(wide)) } else { "-".to_string() };
+            format!("{} {} {} {}", parts(&Decimal::from(n)), parts(&Decimal::from(number(tokens[2]) as u64)),
+                parts(&Decimal::from(signed(tokens[3]) as i32)), big)
         } else {
             let text = unhex(tokens[1]);
             match Decimal::from_str(std::str::from_utf8(&text).unwrap()) {
@@ -134,7 +173,7 @@ fn main() {
             }
         }
     }
-    for k in 0..9 {
+    for k in 0..12 {
         if by_op[k] > 0 {
             println!("{}: {} differ", String::from_utf8_lossy(names[k]), by_op[k]);
         }

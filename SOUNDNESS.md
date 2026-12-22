@@ -13,15 +13,22 @@ most 28, and every function that makes one proves it.
 **The arithmetic gives the result of the definitions.** For every two decimals, `checked_add`, `checked_sub` and
 `checked_mul` give exactly the sign, the mantissa and the scale of `add_sub` and `product` in
 [`rust_decimal/specs/Arithmetic.antt`](rust_decimal/specs/Arithmetic.antt), or `None` exactly when those give none.
-The definitions are whole numbers: the exact sum or product, and `fit`, which rounds it half to even at the largest scale
-up to 28 where it is below 2^96.
+The definitions are whole numbers: the exact sum or product, and `fit`, which rounds it half to even at the largest
+scale up to 28 where it is below 2^96. The operators `+`, `-` and `*`, and `+=`, `-=` and `*=`, give the same, and
+panic only where the checked form gives `None`.
 
 **The order, rounding and text.** `cmp` is the order of the two values as integers at scale 28, and `==` holds exactly
-when that order says equal, which is an equivalence. `round_dp_with_strategy` and the functions on top of it give
+when that order says equal. The traits `Ord` and `PartialOrd` give that order, and their laws (a total order, which
+agrees with `==`) follow from Rattle's lemmas on integers. `From` for the integer types gives the number at scale 0,
+and `to_i64`, `to_u64`, `to_i128` and `to_u128` the whole part cut toward 0, or `None` where it doesn't fit.
+`fract` gives the digits after the point, and `normalize` the same value with no zero at the end of its digits after
+the point. `round_dp_with_strategy` and the functions on top of it give
 `rounded` for each strategy. `to_string` gives the bytes of `text`.
 
-**Nothing panics, and every call ends,** except `from_parts`, `new` and `from_i128_with_scale`, which panic as the
-crate's do for a scale above 28 or a number that doesn't fit. This holds for `checked_div` and `from_str` too.
+**Nothing panics, and every call ends,** except `from_parts`, `new`, `from_i128_with_scale`, `From<i128>`,
+`From<u128>` and the operators, which panic as the crate's do for a scale above 28, a number that doesn't fit or a
+result that doesn't fit. `/` and `/=` may panic, at a divisor of 0 or a quotient that doesn't fit, but the proof
+doesn't say when. This holds for `checked_div` and `from_str` too.
 
 **Every program that Bazel builds here has no undefined behaviour, whatever its input.** Those are the ones in
 `example`, `tests/vector_test` and `bench`. None reads or writes out of bounds, or uses freed or uninitialised memory.
@@ -38,8 +45,8 @@ A program of yours that uses the library needs its own build, and gets its own p
 
 | Question | What there is instead |
 |:--|:--|
-| Are the definitions the crate's? | They follow the crate's source, and 480,000 cases give the crate's answers, in the tests |
-| What does `checked_div` give? | Only that it ends, and that its decimal is in range. The tests compare it with the crate |
+| Are the definitions the crate's? | They follow the crate's source, and 600,000 cases give the crate's answers, in the tests |
+| What do `checked_div`, `/` and `/=` give, and when does `/` panic? | Only that it ends, and that its decimal is in range. The tests compare it with the crate |
 | What does `from_str` give? | Only that it ends, and that its decimal is in range. The tests compare it with the crate |
 | Is it fast? | [Benchmarks](README.md#benchmarks), and nothing is proved |
 | Can a program run out of memory or stack? | Nothing. Either one ends the program, and the theorem allows that |

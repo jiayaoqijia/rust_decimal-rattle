@@ -14,6 +14,7 @@
 mod arithmetic;
 mod division;
 mod error;
+mod operators;
 mod parse;
 mod rounding;
 mod text;
@@ -306,6 +307,128 @@ impl Decimal {
         Decimal { negative: self.negative, scale: 0, mantissa: to_u128(q) }
     }
 
+    /// The digits after the point, as `self - self.trunc()` gives them: at the same scale, and not negative where
+    /// they are 0. A 0 gives itself at scale 0, with its sign.
+    pub fn fract(&self) -> Decimal
+        ensures { result.mantissa ≡ self.now.mantissa % 10 ^ self.now.scale }
+        ensures sign {
+            result.negative
+                ≡ (self.now.negative && (eqb self.now.mantissa 0 || not (eqb (self.now.mantissa % 10 ^ self.now.scale) 0)))
+        }
+        ensures scale { result.scale ≡ cond (eqb self.now.mantissa 0) 0 self.now.scale }
+    {
+        if self.mantissa == 0 {
+            return Decimal { negative: self.negative, scale: 0, mantissa: 0 };
+        }
+        let (_, r) = wide(self.mantissa).div_rem(power(self.scale));
+        let rest = to_u128(r);
+        Decimal { negative: self.negative && rest != 0, scale: self.scale, mantissa: rest }
+    }
+
+    /// The same value with the zeros at the end of its digits after the point dropped. A 0 becomes 0 at scale 0,
+    /// and not negative.
+    pub fn normalize(&self) -> Decimal
+        ensures {
+            specs.same result.negative result.mantissa result.scale self.now.negative self.now.mantissa self.now.scale
+                ≡ true
+        }
+        ensures digits { (result.scale ≡ 0) ⊎ ¬ (result.mantissa % 10 ≡ 0) }
+        ensures sign { result.negative ≡ (self.now.negative && not (eqb self.now.mantissa 0)) }
+    {
+        if self.mantissa == 0 {
+            return Decimal::ZERO;
+        }
+        let mut mantissa = self.mantissa;
+        let mut scale = self.scale;
+        while scale > 0 && mantissa % 10 == 0 {
+            mantissa /= 10;
+            scale -= 1;
+        }
+        Decimal { negative: self.negative, scale, mantissa }
+    }
+
+    /// The whole part as an `i64`, cut toward 0, or None if it doesn't fit
+    pub fn to_i64(&self) -> Option<i64>
+        ensures {
+            elim result [
+              | Some it ↦ it ≡ specs.signed self.now.negative (self.now.mantissa / 10 ^ self.now.scale)
+              | None ↦ 2 ^ 63 + cond self.now.negative 1 0 ≤ self.now.mantissa / 10 ^ self.now.scale
+            ]
+        }
+    {
+        let whole = self.whole_part();
+        if self.negative {
+            if whole < 9_223_372_036_854_775_808 {
+                Some(-(whole as i64))
+            } else if whole == 9_223_372_036_854_775_808 {
+                Some(i64::MIN)
+            } else {
+                None
+            }
+        } else if whole < 9_223_372_036_854_775_808 {
+            Some(whole as i64)
+        } else {
+            None
+        }
+    }
+
+    /// The whole part as a `u64`, cut toward 0, or None if it doesn't fit or the sign is negative, even for a
+    /// value above -1
+    pub fn to_u64(&self) -> Option<u64>
+        ensures {
+            elim result [
+              | Some it ↦ (self.now.negative ≡ false) × (it ≡ self.now.mantissa / 10 ^ self.now.scale)
+              | None ↦ (self.now.negative ≡ true) ⊎ (2 ^ 64 ≤ self.now.mantissa / 10 ^ self.now.scale)
+            ]
+        }
+    {
+        if self.negative {
+            return None;
+        }
+        let whole = self.whole_part();
+        if whole < 18_446_744_073_709_551_616 {
+            Some(whole as u64)
+        } else {
+            None
+        }
+    }
+
+    /// The whole part as an `i128`, cut toward 0. It always fits.
+    pub fn to_i128(&self) -> Option<i128>
+        ensures { result ≡ Some (specs.signed self.now.negative (self.now.mantissa / 10 ^ self.now.scale)) }
+    {
+        let whole = self.whole_part();
+        if self.negative {
+            Some(-(whole as i128))
+        } else {
+            Some(whole as i128)
+        }
+    }
+
+    /// The whole part as a `u128`, cut toward 0, or None if the sign is negative, even for a value above -1
+    pub fn to_u128(&self) -> Option<u128>
+        ensures {
+            elim result [
+              | Some it ↦ (self.now.negative ≡ false) × (it ≡ self.now.mantissa / 10 ^ self.now.scale)
+              | None ↦ self.now.negative ≡ true
+            ]
+        }
+    {
+        if self.negative {
+            return None;
+        }
+        Some(self.whole_part())
+    }
+
+    /// mantissa / 10^scale
+    fn whole_part(&self) -> u128
+        ensures { result ≡ self.now.mantissa / 10 ^ self.now.scale }
+        ensures small { result < 2 ^ 96 }
+    {
+        let (q, _) = wide(self.mantissa).div_rem(power(self.scale));
+        to_u128(q)
+    }
+
     /// The order of the two values. Two zeros are equal, whatever their signs and scales.
     pub fn cmp(&self, other: &Decimal) -> Ordering
         ensures {
@@ -336,5 +459,25 @@ impl PartialEq for Decimal {
 
     fn eq(&self, other: &Decimal) -> bool {
         self.cmp(other) == Ordering::Equal
+    }
+}
+
+impl Eq for Decimal {}
+
+impl PartialOrd for Decimal {
+    ghost partial_cmp = {
+        λ a b. Some (specs.order a.negative a.mantissa a.scale b.negative b.mantissa b.scale)
+    };
+
+    fn partial_cmp(&self, other: &Decimal) -> Option<Ordering> {
+        Some(Decimal::cmp(self, other))
+    }
+}
+
+impl Ord for Decimal {
+    ghost cmp = { λ a b. specs.order a.negative a.mantissa a.scale b.negative b.mantissa b.scale };
+
+    fn cmp(&self, other: &Decimal) -> Ordering {
+        Decimal::cmp(self, other)
     }
 }

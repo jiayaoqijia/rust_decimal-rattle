@@ -9,7 +9,7 @@ from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, 
 from RattleGenerated.Prelude use ⊤
 from Rattle.rust_decimal.crate.given use
     division-find_scale-given, division-finish-given, division-impl-Decimal-checked_div-given, parse-read-given,
-    parse-round_tail-given, rounding-fit-given, rounding-power-given, text-zeros-given
+    parse-round_tail-given, rounding-fit-given, rounding-power-given, text-zeros-given, impl-Decimal-normalize-given
 from native.List use length
 from std.Bool use cond, false
 from std.Logic use ◌⊎◌
@@ -69,4 +69,13 @@ abbrev pub parse-round_tail {𝓁} : parse-round_tail-given {𝓁, _}
 parse-round_tail = record {
   loop-j = λ now. ⊤;
   loop-j-measure = λ now. length now.bytes - now.j;
+}
+
+abbrev pub impl-Decimal-normalize {𝓁} : impl-Decimal-normalize-given {𝓁, _}
+impl-Decimal-normalize = record {
+  loop-scale = λ now.
+    (now.mantissa * 10 ^ (28 - now.scale) ≡ now.self.now.mantissa * 10 ^ (28 - now.self.now.scale))
+      × (now.scale ≤ now.self.now.scale) × (now.self.now.scale ≤ 28) × (now.mantissa ≤ now.self.now.mantissa)
+      × (now.self.now.mantissa < 2 ^ 96) × (0 < now.mantissa);
+  loop-scale-measure = λ now. now.scale;
 }

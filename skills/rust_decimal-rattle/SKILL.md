@@ -7,9 +7,10 @@ license: GPL-3.0-only
 # rust_decimal-rattle
 
 `Decimal`: a sign, a mantissa below 2^96 and a scale from 0 to 28, with the answers of the Rust crate `rust_decimal`
-1.43.0. Making decimals, `checked_add`, `checked_sub`, `checked_mul`, `cmp`, `==`, the rounding functions and
-`to_string` are proved against definitions in whole numbers, so your own proofs can build on them. `checked_div` and
-`from_str` are only tested.
+1.43.0. Making decimals, `checked_add`, `checked_sub`, `checked_mul`, the operators `+ - *` and `+= -= *=`, `Ord`,
+`==`, `From` for integers, `to_i64` and the other whole-part conversions, `fract`, `normalize`, the rounding functions
+and `to_string` are proved against definitions in whole numbers, so your own proofs can build on them. `checked_div`,
+`/` and `from_str` are only tested.
 
 ## Set up
 
@@ -41,15 +42,19 @@ use rust_decimal::{Decimal, RoundingStrategy};
 
 let price = Decimal::new(1999, 2);                          // 19.99
 let line = price.checked_mul(Decimal::new(3, 0));            // Some(59.97)
+let total = price * Decimal::from(3) + Decimal::new(5, 3);   // 59.975; panics where checked_ gives None
+let more = total > price;                                    // true
+let whole = total.to_i64();                                  // Some(59), cut toward 0
 let cents = Decimal::new(2675, 3).round_dp(2);               // 2.68, half to even
 let down = Decimal::new(2675, 3).round_dp_with_strategy(2, RoundingStrategy::ToZero); // 2.67
 let text = cents.to_string();                                // "2.68"
 let read = "12_345.67".parse::<Decimal>();                    // Ok(12345.67)
 ```
 
-- **Use the `checked_` forms.** There are no operators `+ - * /`, since they panic in the crate. `None` means the
-  result doesn't fit even at scale 0, or division by 0.
-- **`cmp` is a method**, and `==` compares values: `1.0 == 1.00`.
+- **In proved code, prefer the `checked_` forms.** `+`, `-` and `*` panic where those give `None`, so a proof that
+  they don't panic needs the fact that the checked form gives a value. `None` means the result doesn't fit even at
+  scale 0, or division by 0. `/` may panic, and its proof says nothing about when.
+- **`Ord` and `==` compare values**: `1.0 == 1.00`, and `-0 == 0`.
 - There is no `%`, no scientific notation and no `maths` feature. The README has the list.
 
 ## Prove with it
@@ -72,6 +77,8 @@ and `scale` (`ℕ`).
 |:--|:--|
 | `a.checked_add(b)` | `Some it ↦ add_sub false a.negative a.mantissa a.scale b.negative … ≡ some (it.negative, it.mantissa, it.scale)` |
 | `a.checked_mul(b)` | The same with `product` |
+| `a + b`, `a * b` | `add_sub false … ≡ some (result.negative, result.mantissa, result.scale)`, or `product`; a panic only where it is `none` |
+| `a.to_i64()` | `Some it ↦ it ≡ signed a.negative (a.mantissa / 10 ^ a.scale)` |
 | `a.round_dp(dp)` | `rounded types.MidpointNearestEven dp a.negative a.mantissa a.scale ≡ (result.negative, …)` |
 | `a.to_string()` | `result ≡ text a.negative a.mantissa a.scale` |
 

@@ -6,6 +6,12 @@ from Rattle.core.specs.Traits.Cmp use IsPartialEquivalence
 from Rattle.rust_decimal.specs use same
 from Rattle.rust_decimal.types use Decimal
 from std.Path use ◌≡◌
+from Rattle.core.specs.Lemmas.Traits.Cmp use int_total, ties, total_on
+from Rattle.core.specs.Lemmas.Traits.PartialCmp use of_total
+from Rattle.core.specs.Traits.Cmp use IsEquivalence, IsPartialOrder, IsTotalOrder, is_eq
+from Rattle.rust_decimal.specs use order, whole
+from std.Option use some
+from std.Path use refl
 
 pub impl-PartialEq-for-Decimal-laws :
     IsPartialEquivalence (λ (a b : Decimal). same a.negative a.mantissa a.scale b.negative b.mantissa b.scale)
@@ -13,3 +19,28 @@ impl-PartialEq-for-Decimal-laws = record {
   symm = λ x y. grind;
   trans = λ x y z first second. grind only (first, second);
 }
+
+-- `<` and the rest compare the values times 10^28 as integers, so they are a total order, and `==` is its ties.
+
+pub impl-Ord-for-Decimal-total :
+    IsTotalOrder (λ (a b : Decimal). order a.negative a.mantissa a.scale b.negative b.mantissa b.scale)
+impl-Ord-for-Decimal-total = total_on (λ (a : Decimal). whole a.negative a.mantissa a.scale) int_total
+
+pub impl-Eq-for-Decimal-laws :
+    IsEquivalence (λ (a b : Decimal). same a.negative a.mantissa a.scale b.negative b.mantissa b.scale)
+impl-Eq-for-Decimal-laws = ties impl-Ord-for-Decimal-total
+
+pub impl-PartialOrd-for-Decimal-laws :
+    IsPartialOrder (λ (a b : Decimal). same a.negative a.mantissa a.scale b.negative b.mantissa b.scale)
+      (λ (a b : Decimal). some (order a.negative a.mantissa a.scale b.negative b.mantissa b.scale))
+impl-PartialOrd-for-Decimal-laws = of_total impl-Ord-for-Decimal-total
+
+pub impl-Ord-for-Decimal-matches_partial_cmp : (x y : Decimal)
+    → some (order x.negative x.mantissa x.scale y.negative y.mantissa y.scale)
+      ≡ some (order x.negative x.mantissa x.scale y.negative y.mantissa y.scale)
+impl-Ord-for-Decimal-matches_partial_cmp = λ _ _. refl
+
+pub impl-Ord-for-Decimal-matches_eq : (x y : Decimal)
+    → same x.negative x.mantissa x.scale y.negative y.mantissa y.scale
+      ≡ is_eq (order x.negative x.mantissa x.scale y.negative y.mantissa y.scale)
+impl-Ord-for-Decimal-matches_eq = λ _ _. refl

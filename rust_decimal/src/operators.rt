@@ -1,0 +1,222 @@
+// Copyright 2026 The rust_decimal-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The operators, the order and the conversions from and to integers. `+`, `-` and `*` give what `checked_add`,
+//! `checked_sub` and `checked_mul` give, and panic where those give None, as in the crate. `/` panics where the divisor
+//! is 0 or the quotient doesn't fit; its value is tested, as `checked_div`'s is.
+
+use crate::Decimal;
+use core::ops::{Add, AddAssign, Div, DivAssign, Mul, MulAssign, Neg, Sub, SubAssign};
+
+ghost { from std.Option use none, some };
+ghost { from RattleIntegers.Integer use magnitude, neg_ℤ };
+
+impl Add for Decimal {
+    type Output = Decimal;
+
+    ghost gives = {
+        λ a b result. specs.add_sub false a.negative a.mantissa a.scale b.negative b.mantissa b.scale
+            ≡ some (result.negative, result.mantissa, result.scale)
+    };
+
+    fn add(self, other: Decimal) -> Decimal
+        panics_only_if {
+            specs.add_sub false self.negative self.mantissa self.scale other.negative other.mantissa other.scale ≡ none
+        }
+    {
+        match self.checked_add(other) {
+            Some(it) => it,
+            None => panic!("Addition overflowed"),
+        }
+    }
+}
+
+impl Sub for Decimal {
+    type Output = Decimal;
+
+    ghost gives = {
+        λ a b result. specs.add_sub true a.negative a.mantissa a.scale b.negative b.mantissa b.scale
+            ≡ some (result.negative, result.mantissa, result.scale)
+    };
+
+    fn sub(self, other: Decimal) -> Decimal
+        panics_only_if {
+            specs.add_sub true self.negative self.mantissa self.scale other.negative other.mantissa other.scale ≡ none
+        }
+    {
+        match self.checked_sub(other) {
+            Some(it) => it,
+            None => panic!("Subtraction overflowed"),
+        }
+    }
+}
+
+impl Mul for Decimal {
+    type Output = Decimal;
+
+    ghost gives = {
+        λ a b result. specs.product a.negative a.mantissa a.scale b.negative b.mantissa b.scale
+            ≡ some (result.negative, result.mantissa, result.scale)
+    };
+
+    fn mul(self, other: Decimal) -> Decimal
+        panics_only_if {
+            specs.product self.negative self.mantissa self.scale other.negative other.mantissa other.scale ≡ none
+        }
+    {
+        match self.checked_mul(other) {
+            Some(it) => it,
+            None => panic!("Multiplication overflowed"),
+        }
+    }
+}
+
+impl Div for Decimal {
+    type Output = Decimal;
+
+    fn div(self, other: Decimal) -> Decimal
+        panics_only_if { ⊤ }
+    {
+        match self.checked_div(other) {
+            Some(it) => it,
+            None => {
+                if other.mantissa == 0 {
+                    panic!("Division by zero")
+                } else {
+                    panic!("Division overflowed")
+                }
+            }
+        }
+    }
+}
+
+impl Neg for Decimal {
+    type Output = Decimal;
+
+    ghost gives = {
+        λ a result. (result.negative ≡ not a.negative) × (result.mantissa ≡ a.mantissa) × (result.scale ≡ a.scale)
+    };
+
+    fn neg(self) -> Decimal {
+        Decimal::neg(self)
+    }
+}
+
+impl AddAssign for Decimal {
+    ghost gives = {
+        λ a b after. specs.add_sub false a.negative a.mantissa a.scale b.negative b.mantissa b.scale
+            ≡ some (after.negative, after.mantissa, after.scale)
+    };
+
+    fn add_assign(&mut self, other: Decimal)
+        panics_only_if {
+            specs.add_sub false self.old.negative self.old.mantissa self.old.scale other.negative other.mantissa
+                other.scale ≡ none
+        }
+    {
+        *self = *self + other;
+    }
+}
+
+impl SubAssign for Decimal {
+    ghost gives = {
+        λ a b after. specs.add_sub true a.negative a.mantissa a.scale b.negative b.mantissa b.scale
+            ≡ some (after.negative, after.mantissa, after.scale)
+    };
+
+    fn sub_assign(&mut self, other: Decimal)
+        panics_only_if {
+            specs.add_sub true self.old.negative self.old.mantissa self.old.scale other.negative other.mantissa
+                other.scale ≡ none
+        }
+    {
+        *self = *self - other;
+    }
+}
+
+impl MulAssign for Decimal {
+    ghost gives = {
+        λ a b after. specs.product a.negative a.mantissa a.scale b.negative b.mantissa b.scale
+            ≡ some (after.negative, after.mantissa, after.scale)
+    };
+
+    fn mul_assign(&mut self, other: Decimal)
+        panics_only_if {
+            specs.product self.old.negative self.old.mantissa self.old.scale other.negative other.mantissa other.scale
+                ≡ none
+        }
+    {
+        *self = *self * other;
+    }
+}
+
+impl DivAssign for Decimal {
+    fn div_assign(&mut self, other: Decimal)
+        panics_only_if { ⊤ }
+    {
+        *self = *self / other;
+    }
+}
+
+macro_rules! from_signed {
+    ($($type:ident)*) => { $(
+        impl From<$type> for Decimal {
+            ghost from_gives = {
+                λ value result. (specs.signed result.negative result.mantissa ≡ value) × (result.scale ≡ 0)
+                    × specs.Signed result.negative result.mantissa
+            };
+
+            fn from(value: $type) -> Decimal {
+                Decimal::new(value as i64, 0)
+            }
+        }
+    )* };
+}
+
+from_signed! { i8 i16 i32 i64 isize }
+
+macro_rules! from_unsigned {
+    ($($type:ident)*) => { $(
+        impl From<$type> for Decimal {
+            ghost from_gives = {
+                λ value result. (result.negative ≡ false) × (result.mantissa ≡ value) × (result.scale ≡ 0)
+            };
+
+            fn from(value: $type) -> Decimal {
+                Decimal { negative: false, scale: 0, mantissa: value as u128 }
+            }
+        }
+    )* };
+}
+
+from_unsigned! { u8 u16 u32 u64 usize }
+
+impl From<i128> for Decimal {
+    ghost from_gives = {
+        λ value result. (specs.signed result.negative result.mantissa ≡ value) × (result.scale ≡ 0)
+            × specs.Signed result.negative result.mantissa
+    };
+
+    /// It panics if the number needs more than 96 bits, as in the crate.
+    fn from(value: i128) -> Decimal
+        panics_only_if { 2 ^ 96 ≤ magnitude value }
+    {
+        Decimal::from_i128_with_scale(value, 0)
+    }
+}
+
+impl From<u128> for Decimal {
+    ghost from_gives = {
+        λ value result. (result.negative ≡ false) × (result.mantissa ≡ value) × (result.scale ≡ 0)
+    };
+
+    /// It panics if the number needs more than 96 bits, as in the crate.
+    fn from(value: u128) -> Decimal
+        panics_only_if { 2 ^ 96 ≤ value }
+    {
+        if value >= 1u128 << 96 {
+            panic!("Number exceeds maximum value that can be represented");
+        }
+        Decimal { negative: false, scale: 0, mantissa: value }
+    }
+}
