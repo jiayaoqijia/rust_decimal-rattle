@@ -1,0 +1,55 @@
+// Copyright 2026 The rust_decimal-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+// Adds up an invoice: each line is a price times a quantity, rounded to cents, and the tax is rounded to cents too.
+// `total` is proved to end and never to panic, whatever the amounts; an amount too large for a decimal gives None.
+#![targets("x86_64-linux")]
+
+use rust_decimal::{Decimal, RoundingStrategy};
+
+/// The sum of the lines rounded to cents, and the tax on it, also rounded to cents
+#[total]
+fn total(lines: &[(Decimal, Decimal)], rate: Decimal) -> Option<(Decimal, Decimal)> {
+    let mut sum = Decimal::ZERO;
+    for &(price, quantity) in lines {
+        let line = match price.checked_mul(quantity) {
+            Some(it) => it.round_dp(2),
+            None => return None,
+        };
+        sum = match sum.checked_add(line) {
+            Some(it) => it,
+            None => return None,
+        };
+    }
+    let tax = match sum.checked_mul(rate) {
+        Some(it) => it.round_dp_with_strategy(2, RoundingStrategy::MidpointAwayFromZero),
+        None => return None,
+    };
+    Some((sum, tax))
+}
+
+#[unconfined]
+fn main() {
+    let lines = [
+        (Decimal::new(1999, 2), Decimal::new(3, 0)),
+        (Decimal::new(450, 2), Decimal::new(2250, 3)),
+        (Decimal::new(125, 3), Decimal::new(7, 0)),
+    ];
+    match total(&lines, Decimal::new(825, 4)) {
+        Some((sum, tax)) => {
+            println!("lines: {}", sum.to_string());
+            println!("tax at 8.25%: {}", tax.to_string());
+            match sum.checked_add(tax) {
+                Some(it) => println!("to pay: {}", it.to_string()),
+                None => println!("too large"),
+            }
+        }
+        None => println!("too large"),
+    }
+    println!("1 / 3 = {}", Decimal::ONE.checked_div(Decimal::new(3, 0)).unwrap().to_string());
+    println!("2.675 rounded half to even: {}", Decimal::new(2675, 3).round_dp(2).to_string());
+    match "12_345.678_9".parse::<Decimal>() {
+        Ok(it) => println!("parsed: {}", it.to_string()),
+        Err(_) => println!("not a decimal"),
+    }
+}

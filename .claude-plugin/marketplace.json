@@ -1,0 +1,15 @@
+{
+  "name": "rust_decimal-rattle",
+  "owner": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "description": "Use rust_decimal-rattle, 96-bit decimal numbers for money in Rattle, with arithmetic, rounding, comparison and printing proved exact.",
+  "plugins": [
+    {
+      "name": "rust_decimal-rattle",
+      "source": "./",
+      "description": "Use rust_decimal-rattle, 96-bit decimal numbers for money in Rattle, with arithmetic, rounding, comparison and printing proved exact."
+    }
+  ]
+}

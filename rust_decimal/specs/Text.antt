@@ -1,0 +1,27 @@
+-- Copyright 2026 The rust_decimal-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The text of a decimal, as the crate writes it. A text is the list of its bytes: `-` is 45, `.` is 46 and `0` is 48.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌≤◌
+from native.Bool use eqb, leb
+from native.List use drop, length, replicate, take
+from std.Bool use Bool, cond
+from std.List use List, [], ◌++◌, ◌∷◌
+
+pub from Rattle.core.specs.Numbers.Decimal use AreDigits, of_natural
+
+-- The digits of the mantissa, which for 0 are `0`
+abbrev pub digits_of : ℕ → List ℕ
+digits_of m = of_natural m
+
+-- The digits with a point before the last `scale` of them, zeros in front as needed, and a 0 before the point if
+-- there is no digit there
+abbrev pub pointed : List ℕ → ℕ → List ℕ
+pointed ds s =
+    cond (eqb s 0) (cond (eqb (length ds) 0) [ 48 ] ds)
+      (cond (leb (length ds) s)
+        (48 ∷ 46 ∷ replicate (s - length ds) 48 ++ ds)
+        (take (length ds - s) ds ++ 46 ∷ drop (length ds - s) ds))
+
+abbrev pub text : Bool → ℕ → ℕ → List ℕ
+text negative m s = cond negative (45 ∷ pointed (digits_of m) s) (pointed (digits_of m) s)

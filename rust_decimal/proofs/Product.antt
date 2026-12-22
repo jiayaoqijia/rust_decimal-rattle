@@ -1,0 +1,92 @@
+-- Copyright 2026 The rust_decimal-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The three ways of `checked_mul` that give a product, each against its path of `product`.
+from RattleGenerated.Prelude use ThisTarget
+mod Product {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+use Rattle.rust_decimal.crate.needs {𝓁} as needs
+from Rattle.rust_decimal.specs use fitted, half_even, product
+from Rattle.rust_decimal.specs.Laws use differ_is_xor, large_product, product_exact, product_large, product_rounded, word_less
+from native.Bool use eqb
+from native.Nat use mod-eq_of_lt
+from std.Bool use Bool, false, not, true, xor, ◌&&◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub arithmetic-impl-Decimal-checked_mul-returns-then-mantissa :
+    needs.arithmetic-impl-Decimal-checked_mul-returns-then-mantissa-goal
+arithmetic-impl-Decimal-checked_mul-returns-then-mantissa known =
+    let n1 = known.args.self.negative in
+    let n2 = known.args.other.negative in
+    let path = product_exact n1 known.args.self.mantissa known.args.self.scale n2 known.args.other.mantissa
+      known.args.other.scale known.if-mantissa-eq0.is known.if-mantissa-eq0-else-mantissa-eq0.is
+      (omega only (known.if-mantissa.is)) (omega only (known.if-mantissa-then-mantissa.is))
+      (omega only (known.if-scale-gt28.is, known.scale.is)) in
+    rw (known.negative.is, differ_is_xor n1 n2, known.scale.is, known.product.is) path
+
+pub arithmetic-impl-Decimal-checked_mul-returns-then-scale-gt28 :
+    needs.arithmetic-impl-Decimal-checked_mul-returns-then-scale-gt28-goal
+arithmetic-impl-Decimal-checked_mul-returns-then-scale-gt28 known =
+    let n1 = known.args.self.negative in
+    let n2 = known.args.other.negative in
+    let m1 = known.args.self.mantissa in
+    let m2 = known.args.other.mantissa in
+    let s = known.args.self.scale + known.args.other.scale in
+    let path = product_rounded n1 m1 known.args.self.scale n2 m2 known.args.other.scale known.if-mantissa-eq0.is
+      known.if-mantissa-eq0-else-mantissa-eq0.is (omega only (known.if-mantissa.is))
+      (omega only (known.if-mantissa-then-mantissa.is)) (omega only (known.if-scale-gt28.is, known.scale.is))
+      (omega only (known.if-scale-gt47.is, known.scale.is)) in
+    let rounded : known.to_u128-rounded.result ≡ half_even (m1 * m2) (10 ^ (s - 28)) =
+      rw (known.to_u128-rounded.ensures.value, known.round_at.ensures.value, known.wide.ensures.value,
+        known.power.ensures.value, known.product.is, known.scale.is) refl in
+    let sign : known.after-if-negative.value ≡ (xor n1 n2 && not (eqb (half_even (m1 * m2) (10 ^ (s - 28))) 0)) =
+      let differ : known.negative.result ≡ xor n1 n2 = known.negative.is ∙ differ_is_xor n1 n2 in
+      elim known.after-if-negative.branch [
+        | inl way ↦ grind_qf only (way.if-negative.is, way.if-rounded-ne0.is, way.value-is, differ, rounded)
+        | inr way ↦ elim way.not-then-negative.branch [
+            | inl inner ↦ grind_qf only (inner.if-negative.is, way.value-is, differ)
+            | inr inner ↦ grind_qf only (inner.if-negative.is, inner.if-rounded-ne0.is, way.value-is, differ, rounded)
+          ]
+      ] in
+    rw (sign, rounded) path
+
+pub arithmetic-impl-Decimal-checked_mul-returns :
+    needs.arithmetic-impl-Decimal-checked_mul-returns-goal
+arithmetic-impl-Decimal-checked_mul-returns known =
+    let n1 = known.args.self.negative in
+    let n2 = known.args.other.negative in
+    let m1 = known.args.self.mantissa in
+    let m2 = known.args.other.mantissa in
+    let large : (2 ^ 32 ≤ m1) ⊎ (2 ^ 32 ≤ m2) =
+      elim known.not-then-mantissa.branch [
+        | inl way ↦ inl (omega only (way.if-mantissa.is))
+        | inr way ↦ inr (omega only (way.if-mantissa-then-mantissa.is))
+      ] in
+    let path = product_large n1 m1 known.args.self.scale n2 m2 known.args.other.scale known.if-mantissa-eq0.is
+      known.if-mantissa-eq0-else-mantissa-eq0.is large in
+    let below : m1 * m2 < 2 ^ 192 =
+      large_product m1 m2 (grind_qf only (known.ranges.self-invariant)) (grind_qf only (known.ranges.other-invariant)) in
+    let v : known.mul.result ≡ m1 * m2 =
+      rw (known.mul.ensures.value, known.wide-2.ensures.value, known.wide-3.ensures.value)
+        (mod-eq_of_lt (omega only (below))) in
+    let differ : known.negative.result ≡ xor n1 n2 = known.negative.is ∙ differ_is_xor n1 n2 in
+    elim known.match-fit.branch [
+      | inl way ↦
+          let found = rw (way.in-Some.is, v, known.scale.is) at known.fit.ensures.value in
+          let fitted_is : fitted (xor n1 n2) (m1 * m2) (known.args.self.scale + known.args.other.scale)
+              ≡ some (xor n1 n2, way.in-Some.field-0.0, way.in-Some.field-0.1) = rw found refl in
+          rw (way.value-is, differ) (path ∙ fitted_is)
+      | inr way ↦
+          let found = rw (way.in-None.is, v, known.scale.is) at known.fit.ensures.value in
+          let fitted_is : fitted (xor n1 n2) (m1 * m2) (known.args.self.scale + known.args.other.scale) ≡ none =
+            rw found refl in
+          rw (way.value-is) (path ∙ fitted_is)
+    ]
+
+pub arithmetic-less-returns : needs.arithmetic-less-returns-goal
+arithmetic-less-returns known =
+    rw known.sub.ensures.value
+      (word_less known.args.x known.args.y known.requires.0 (omega only (known.requires.1)))

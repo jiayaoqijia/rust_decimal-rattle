@@ -1,0 +1,37 @@
+// Copyright 2026 The rust_decimal-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The errors of the crate, with its texts.
+
+use std::fmt::{self, Display, Formatter};
+
+/// What went wrong. The crate's `ConversionTo`, for conversions that this port doesn't have, is left out.
+#[derive(Clone, Debug, PartialEq, Eq, Drop)]
+pub enum Error {
+    /// The text of an error that has no variant of its own, such as when reading a decimal
+    ErrorString(String),
+    /// The value is above `Decimal::MAX`.
+    ExceedsMaximumPossibleValue,
+    /// The value is below `Decimal::MIN`.
+    LessThanMinimumPossibleValue,
+    /// There are more digits after the point than a `Decimal` can hold.
+    Underflow,
+    /// The scale is above 28.
+    ScaleExceedsMaximumPrecision(u32),
+}
+
+impl Display for Error {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match self {
+            Error::ErrorString(text) => f.write_str(text),
+            Error::ExceedsMaximumPossibleValue => f.write_str("Number exceeds maximum value that can be represented."),
+            Error::LessThanMinimumPossibleValue => f.write_str("Number less than minimum value that can be represented."),
+            Error::Underflow => f.write_str("Number has a high precision that can not be represented."),
+            Error::ScaleExceedsMaximumPrecision(scale) => {
+                f.write_str("Scale exceeds the maximum precision allowed: ")?;
+                f.write_str(&scale.to_string())?;
+                f.write_str(" > 28")
+            }
+        }
+    }
+}

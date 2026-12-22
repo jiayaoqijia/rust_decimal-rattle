@@ -1,0 +1,81 @@
+// Copyright 2026 The rust_decimal-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Powers of 10, and bringing an exact value back to 96 bits by rounding half to even, as the crate does after an
+//! addition or a multiplication that needs more bits.
+
+use ruint::U256;
+
+ghost { from std.Option use none, some };
+
+/// 10^k, for the scales that a product can have and a little more
+pub(crate) fn power(k: u32) -> U256
+    requires { k ≤ 60 }
+    ensures { result ≡ 10 ^ k }
+{
+    let mut p = U256::from_u64(1);
+    let mut i: u32 = 0;
+    while i < k {
+        p = p * U256::from_u64(10);
+        i += 1;
+    }
+    p
+}
+
+/// 2^96, the first number that is too large for a mantissa
+pub(crate) fn limit() -> U256
+    ensures { result ≡ 2 ^ 96 }
+{
+    U256::new(0, 4_294_967_296, 0, 0)
+}
+
+/// The number below 2^128 as a `u128`
+pub(crate) fn to_u128(v: U256) -> u128
+    requires { v < 2 ^ 96 }
+    ensures { result ≡ v }
+{
+    let limbs = v.into_limbs();
+    (limbs[1] as u128) * 18_446_744_073_709_551_616 + limbs[0] as u128
+}
+
+/// The number as a `U256`
+pub(crate) fn wide(m: u128) -> U256
+    ensures { result ≡ m }
+{
+    U256::new((m % 18_446_744_073_709_551_616) as u64, (m / 18_446_744_073_709_551_616) as u64, 0, 0)
+}
+
+/// v / p rounded half to even
+pub(crate) fn round_at(v: U256, p: U256) -> U256
+    requires { (0 < p) × (p < 2 ^ 255) × (v < 2 ^ 255) }
+    ensures { result ≡ specs.half_even v p }
+{
+    let (q, r) = v.div_rem(p);
+    let twice = r + r;
+    let up = p.is_below(twice) || (twice.is(&p) && q.wrapping_to_u64() % 2 == 1);
+    if up { q + U256::from_u64(1) } else { q }
+}
+
+/// v at scale s, as a mantissa and a scale: at the largest scale up to s and up to 28 where v, rounded half to even,
+/// is below 2^96. None if there is none.
+pub(crate) fn fit(v: U256, s: u32) -> Option<(u128, u32)>
+    requires { (s ≤ 56) × (v < 2 ^ 255) }
+    ensures {
+        elim result [ Some it ↦ specs.fit v s ≡ some (it.0, it.1) | None ↦ specs.fit v s ≡ none ]
+    }
+    ensures fits { elim result [ Some it ↦ (it.0 < 2 ^ 96) × (it.1 ≤ 28) | None ↦ ⊤ ] }
+{
+    let limit = limit();
+    if s <= 28 && v.is_below(limit) {
+        return Some((to_u128(v), s));
+    }
+    let mut k: u32 = if s > 28 { s - 28 } else { 0 };
+    while k <= s {
+        let rounded = round_at(v, power(k));
+        if rounded.is_below(limit) {
+            return Some((to_u128(rounded), s - k));
+        }
+        k += 1;
+    }
+    None
+}

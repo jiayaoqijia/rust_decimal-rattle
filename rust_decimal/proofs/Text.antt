@@ -1,0 +1,91 @@
+-- Copyright 2026 The rust_decimal-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The text of a decimal is ASCII, so it is UTF-8.
+from RattleGenerated.Prelude use ThisTarget
+mod Text {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+use Rattle.rust_decimal.crate.needs {𝓁} as needs
+from Rattle.rust_decimal.specs use pointed
+from Rattle.core.specs.Lemmas.Text.Utf8 use encode_ascii, utf8_before, utf8_empty
+from Rattle.core.specs.Numbers.Decimal use digit, digits_within, of_natural
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+from native.Bool use eqb, leb, ltb
+from native.List use drop, length, replicate, take
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev pub ascii : List ℕ → Bool
+ascii [] = true
+ascii (x ∷ rest) = ltb x 128 && ascii rest
+
+pub ascii_utf8 : (bytes : List ℕ) → ascii bytes ≡ true → IsUtf8 bytes
+ascii_utf8 [] _ = utf8_empty
+ascii_utf8 (byte ∷ rest) all =
+    let small : byte < 0x80 = grind_qf only (all) in
+    let later : ascii rest ≡ true = grind_qf only (all) in
+    utf8_before byte rest (inl (omega only small), ap (λ it. it ++ rest) (sym (encode_ascii small))) (ascii_utf8 rest later)
+
+pub ascii_append : (xs ys : List ℕ) → ascii (xs ++ ys) ≡ (ascii xs && ascii ys)
+ascii_append [] ys = grind_qf
+ascii_append (x ∷ xs) ys = grind_qf only (ascii_append xs ys)
+
+pub ascii_take : (k : ℕ) (xs : List ℕ) → ascii xs ≡ true → ascii (take k xs) ≡ true
+unfolding native.List.take
+ascii_take zero xs _ = refl
+ascii_take (suc k) [] _ = refl
+ascii_take (suc k) (x ∷ xs) all = grind_qf only (all, ascii_take k xs (grind_qf only (all)))
+
+pub ascii_drop : (k : ℕ) (xs : List ℕ) → ascii xs ≡ true → ascii (drop k xs) ≡ true
+unfolding native.List.drop
+ascii_drop zero xs all = all
+ascii_drop (suc k) [] _ = refl
+ascii_drop (suc k) (x ∷ xs) all = ascii_drop k xs (grind_qf only (all))
+
+pub ascii_zeros : (n : ℕ) → ascii (replicate n 48) ≡ true
+unfolding native.List.replicate
+ascii_zeros zero = refl
+ascii_zeros (suc n) = grind_qf only (ascii_zeros n)
+
+ascii_front : (fuel n : ℕ) (b : Bool) → ltb n 10 ≡ b → n ≤ suc fuel
+    → ((m : ℕ) → m ≤ fuel → ascii (digits_within fuel m) ≡ true)
+    → ascii (cond b [] (digits_within fuel (n / 10))) ≡ true
+ascii_front fuel n true _ _ _ = refl
+ascii_front fuel n false big small earlier = earlier (n / 10) (grind only (big, small))
+
+pub ascii_digits : (fuel n : ℕ) → n ≤ fuel → ascii (digits_within fuel n) ≡ true
+ascii_digits zero n small = let none : n ≡ 0 = omega in rw none refl
+ascii_digits (suc fuel) n small =
+    let low : n % 10 < 10 = omega in
+    let last : ascii [ digit (n % 10) ] ≡ true = grind only (low) in
+    let front : ascii (cond (ltb n 10) [] (digits_within fuel (n / 10))) ≡ true =
+      ascii_front fuel n (ltb n 10) refl small (ascii_digits fuel) in
+    grind_qf only (ascii_append (cond (ltb n 10) [] (digits_within fuel (n / 10))) [ digit (n % 10) ], front, last)
+
+pub ascii_natural : (n : ℕ) → ascii (of_natural n) ≡ true
+ascii_natural n = ascii_digits n n omega
+
+pub ascii_pointed : (ds : List ℕ) (s : ℕ) → ascii ds ≡ true → ascii (pointed ds s) ≡ true
+ascii_pointed ds s all =
+    grind_qf only (all, ascii_append (take (length ds - s) ds) (46 ∷ drop (length ds - s) ds),
+      ascii_append (replicate (s - length ds) 48) ds, ascii_take (length ds - s) ds all,
+      ascii_drop (length ds - s) ds all, ascii_zeros (s - length ds))
+
+pub text-impl-Decimal-to_string-from_utf8_unchecked-requires :
+    needs.text-impl-Decimal-to_string-from_utf8_unchecked-requires-goal
+text-impl-Decimal-to_string-from_utf8_unchecked-requires known =
+    let ds = known.as_bytes-digits.result.now in
+    let ds_ok : ascii ds ≡ true =
+      rw (known.as_bytes-digits.ensures.same, known.format-spelled.ensures.spelled) (ascii_natural known.args.self.now.mantissa) in
+    let out_ok : ascii known.if-negative.out ≡ true =
+      elim known.if-negative.branch [
+        | inl way ↦ rw (way.out-is, way.push.ensures.value, known.new-out.ensures.value) refl
+        | inr way ↦ rw (way.out-is, known.new-out.ensures.value) refl
+      ] in
+    let whole : ascii (known.if-negative.out ++ pointed ds known.args.self.now.scale) ≡ true =
+      grind_qf only (ascii_append known.if-negative.out (pointed ds known.args.self.now.scale), out_ok,
+        ascii_pointed ds known.args.self.now.scale ds_ok) in
+    ascii_utf8 known.borrow-pointed.new (rw (known.pointed.ensures.value) whole)

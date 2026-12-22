@@ -1,0 +1,340 @@
+// Copyright 2026 The rust_decimal-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Decimal numbers for money: a mantissa of 96 bits, a scale from 0 to 28 and a sign, with the names and the results
+//! of the Rust crate `rust_decimal` 1.43.0, by Paul Mason and its contributors, under the MIT license. Its text is in
+//! `licenses/rust_decimal`.
+//!
+//! `specs/Lib.antt` says what each operation gives. A clause sees a `Decimal` as its fields `negative`, `mantissa`
+//! and `scale`.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod arithmetic;
+mod division;
+mod error;
+mod parse;
+mod rounding;
+mod text;
+
+pub use error::Error;
+
+use core::cmp::Ordering;
+use ruint::U256;
+use rounding::{power, to_u128, wide};
+
+ghost { from RattleIntegers.Integer use magnitude };
+
+/// How `round_dp_with_strategy` rounds. The crate's names that it marks as deprecated are left out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RoundingStrategy {
+    /// To the nearest, and to the even one where two are as near: 6.5 gives 6, and 7.5 gives 8.
+    MidpointNearestEven,
+    /// To the nearest, and away from 0 where two are as near: 6.5 gives 7, and -6.5 gives -7.
+    MidpointAwayFromZero,
+    /// To the nearest, and towards 0 where two are as near: 6.5 gives 6, and -6.5 gives -6.
+    MidpointTowardZero,
+    /// Towards 0: 6.8 gives 6, and -6.8 gives -6.
+    ToZero,
+    /// Away from 0: 6.1 gives 7, and -6.1 gives -7.
+    AwayFromZero,
+    /// Down: 6.8 gives 6, and -6.1 gives -7.
+    ToNegativeInfinity,
+    /// Up: 6.1 gives 7, and -6.8 gives -6.
+    ToPositiveInfinity,
+}
+
+/// ±mantissa / 10^scale
+#[derive(Clone, Copy)]
+pub struct Decimal {
+    negative: bool,
+    scale: u32,
+    mantissa: u128,
+    ghost in_range: { (mantissa < 2 ^ 96) × (scale ≤ 28) },
+}
+
+impl Decimal {
+    /// The largest scale
+    pub const MAX_SCALE: u32 = 28;
+
+    pub const ZERO: Decimal = Decimal { negative: false, scale: 0, mantissa: 0 };
+    pub const ONE: Decimal = Decimal { negative: false, scale: 0, mantissa: 1 };
+    pub const NEGATIVE_ONE: Decimal = Decimal { negative: true, scale: 0, mantissa: 1 };
+    pub const TWO: Decimal = Decimal { negative: false, scale: 0, mantissa: 2 };
+    pub const TEN: Decimal = Decimal { negative: false, scale: 0, mantissa: 10 };
+    pub const ONE_HUNDRED: Decimal = Decimal { negative: false, scale: 0, mantissa: 100 };
+    pub const ONE_THOUSAND: Decimal = Decimal { negative: false, scale: 0, mantissa: 1000 };
+    pub const MAX: Decimal = Decimal { negative: false, scale: 0, mantissa: 79_228_162_514_264_337_593_543_950_335 };
+    pub const MIN: Decimal = Decimal { negative: true, scale: 0, mantissa: 79_228_162_514_264_337_593_543_950_335 };
+
+    /// num / 10^scale. It panics if the scale is above 28.
+    pub fn new(num: i64, scale: u32) -> Decimal
+        panics_only_if { 28 < scale }
+        ensures { specs.signed result.negative result.mantissa ≡ num }
+        ensures sign { specs.Signed result.negative result.mantissa }
+        ensures scale { result.scale ≡ scale }
+    {
+        match Decimal::try_new(num, scale) {
+            Ok(it) => it,
+            Err(_) => panic!("Scale exceeds maximum supported scale"),
+        }
+    }
+
+    /// num / 10^scale, or an error if the scale is above 28
+    pub fn try_new(num: i64, scale: u32) -> Result<Decimal, Error>
+        ensures {
+            elim result [
+              | Ok it ↦ (scale ≤ 28) × (specs.signed it.negative it.mantissa ≡ num) × specs.Signed it.negative it.mantissa
+                  × (it.scale ≡ scale)
+              | Err e ↦ (28 < scale) × (e ≡ types.ScaleExceedsMaximumPrecision scale)
+            ]
+        }
+    {
+        if scale > Decimal::MAX_SCALE {
+            return Err(Error::ScaleExceedsMaximumPrecision(scale));
+        }
+        Ok(Decimal { negative: num < 0, scale, mantissa: num.unsigned_abs() as u128 })
+    }
+
+    /// num / 10^scale. It panics if the scale is above 28 or num needs more than 96 bits.
+    pub fn from_i128_with_scale(num: i128, scale: u32) -> Decimal
+        panics_only_if { (28 < scale) ⊎ (2 ^ 96 ≤ magnitude num) }
+        ensures { specs.signed result.negative result.mantissa ≡ num }
+        ensures sign { specs.Signed result.negative result.mantissa }
+        ensures scale { result.scale ≡ scale }
+    {
+        match Decimal::try_from_i128_with_scale(num, scale) {
+            Ok(it) => it,
+            Err(Error::ScaleExceedsMaximumPrecision(_)) => panic!("Scale exceeds maximum supported scale"),
+            Err(_) => panic!("Number exceeds maximum value that can be represented"),
+        }
+    }
+
+    /// num / 10^scale, or an error if the scale is above 28 or num needs more than 96 bits
+    pub fn try_from_i128_with_scale(num: i128, scale: u32) -> Result<Decimal, Error>
+        ensures {
+            elim result [
+              | Ok it ↦ (scale ≤ 28) × (magnitude num < 2 ^ 96) × (specs.signed it.negative it.mantissa ≡ num)
+                  × specs.Signed it.negative it.mantissa × (it.scale ≡ scale)
+              | Err e ↦ ((28 < scale) × (e ≡ types.ScaleExceedsMaximumPrecision scale))
+                  ⊎ ((scale ≤ 28) × (2 ^ 96 ≤ magnitude num) × (num <ℤ pos 0) × (e ≡ types.LessThanMinimumPossibleValue))
+                  ⊎ ((scale ≤ 28) × (2 ^ 96 ≤ magnitude num) × (pos 0 ≤ℤ num) × (e ≡ types.ExceedsMaximumPossibleValue))
+            ]
+        }
+    {
+        if scale > Decimal::MAX_SCALE {
+            return Err(Error::ScaleExceedsMaximumPrecision(scale));
+        }
+        let size = num.unsigned_abs();
+        if size >= 1u128 << 96 {
+            if num < 0 {
+                return Err(Error::LessThanMinimumPossibleValue);
+            }
+            return Err(Error::ExceedsMaximumPossibleValue);
+        }
+        Ok(Decimal { negative: num < 0, scale, mantissa: size })
+    }
+
+    /// The decimal of the three words of a mantissa, the lowest first. A 0 is never negative. It panics if the scale is
+    /// above 28.
+    pub fn from_parts(lo: u32, mid: u32, hi: u32, negative: bool, scale: u32) -> Decimal
+        panics_only_if { 28 < scale }
+        ensures { result.mantissa ≡ lo + 2 ^ 32 * mid + 2 ^ 64 * hi }
+        ensures sign { result.negative ≡ (negative && not (eqb (lo + 2 ^ 32 * mid + 2 ^ 64 * hi) 0)) }
+        ensures scale { result.scale ≡ scale }
+    {
+        if scale > Decimal::MAX_SCALE {
+            panic!("Scale exceeds maximum supported scale");
+        }
+        let mantissa = lo as u128 + mid as u128 * 4_294_967_296 + hi as u128 * 18_446_744_073_709_551_616;
+        Decimal { negative: negative && mantissa != 0, scale, mantissa }
+    }
+
+    /// The number of digits after the point
+    pub fn scale(&self) -> u32
+        ensures { result ≡ self.now.scale }
+    {
+        self.scale
+    }
+
+    /// ±mantissa, the value times 10^scale
+    pub fn mantissa(&self) -> i128
+        ensures { result ≡ specs.signed self.now.negative self.now.mantissa }
+    {
+        let m = self.mantissa as i128;
+        if self.negative { -m } else { m }
+    }
+
+    pub fn is_zero(&self) -> bool
+        ensures { result ≡ eqb self.now.mantissa 0 }
+    {
+        self.mantissa == 0
+    }
+
+    pub fn is_sign_negative(&self) -> bool
+        ensures { result ≡ self.now.negative }
+    {
+        self.negative
+    }
+
+    pub fn is_sign_positive(&self) -> bool
+        ensures { result ≡ not self.now.negative }
+    {
+        !self.negative
+    }
+
+    pub fn set_sign_negative(&mut self, negative: bool)
+        ensures { self.new ≡ record self.old { negative = negative } }
+    {
+        self.negative = negative;
+    }
+
+    pub fn set_sign_positive(&mut self, positive: bool)
+        ensures { self.new ≡ record self.old { negative = not positive } }
+    {
+        self.negative = !positive;
+    }
+
+    /// The same value with the other sign. A 0 changes its sign too, as in the crate.
+    pub fn neg(self) -> Decimal
+        ensures { result ≡ record self { negative = not self.negative } }
+    {
+        Decimal { negative: !self.negative, scale: self.scale, mantissa: self.mantissa }
+    }
+
+    /// The same value, not negative
+    pub fn abs(&self) -> Decimal
+        ensures { result ≡ record self.now { negative = false } }
+    {
+        Decimal { negative: false, scale: self.scale, mantissa: self.mantissa }
+    }
+
+    /// The value with at most dp digits after the point, rounded the given way
+    pub fn round_dp_with_strategy(&self, dp: u32, strategy: RoundingStrategy) -> Decimal
+        ensures {
+            specs.rounded strategy dp self.now.negative self.now.mantissa self.now.scale
+            ≡ (result.negative, result.mantissa, result.scale)
+        }
+    {
+        if self.scale <= dp {
+            return *self;
+        }
+        if self.mantissa == 0 {
+            return Decimal { negative: self.negative, scale: dp, mantissa: 0 };
+        }
+        let p = power(self.scale - dp);
+        let (q, r) = wide(self.mantissa).div_rem(p);
+        let q = q.wrapping_to_u64() as u128 + (q >> 64).wrapping_to_u64() as u128 * 18_446_744_073_709_551_616;
+        let twice = r + r;
+        let nonzero = !r.is_zero();
+        let up = match strategy {
+            RoundingStrategy::MidpointNearestEven => p.is_below(twice) || (twice.is(&p) && q % 2 == 1),
+            RoundingStrategy::MidpointAwayFromZero => !twice.is_below(p),
+            RoundingStrategy::MidpointTowardZero => p.is_below(twice),
+            RoundingStrategy::ToZero => false,
+            RoundingStrategy::AwayFromZero => nonzero,
+            RoundingStrategy::ToNegativeInfinity => self.negative && nonzero,
+            RoundingStrategy::ToPositiveInfinity => !self.negative && nonzero,
+        };
+        let value = if up { q + 1 } else { q };
+        Decimal { negative: self.negative && value != 0, scale: dp, mantissa: value }
+    }
+
+    /// The value with at most dp digits after the point, rounded half to even
+    pub fn round_dp(&self, dp: u32) -> Decimal
+        ensures {
+            specs.rounded types.MidpointNearestEven dp self.now.negative self.now.mantissa self.now.scale
+            ≡ (result.negative, result.mantissa, result.scale)
+        }
+    {
+        self.round_dp_with_strategy(dp, RoundingStrategy::MidpointNearestEven)
+    }
+
+    /// The value rounded to a whole number, half to even
+    pub fn round(&self) -> Decimal
+        ensures {
+            specs.rounded types.MidpointNearestEven 0 self.now.negative self.now.mantissa self.now.scale
+                ≡ (result.negative, result.mantissa, result.scale)
+        }
+    {
+        self.round_dp_with_strategy(0, RoundingStrategy::MidpointNearestEven)
+    }
+
+    /// The whole part, towards 0. The sign is kept, so the whole part of -0.5 is -0, as in the crate.
+    pub fn trunc(&self) -> Decimal
+        ensures {
+            specs.cut false self.now.negative self.now.mantissa self.now.scale
+                ≡ (result.negative, result.mantissa, result.scale)
+        }
+    {
+        self.cut(false)
+    }
+
+    /// The value rounded down to a whole number
+    pub fn floor(&self) -> Decimal
+        ensures {
+            specs.cut self.now.negative self.now.negative self.now.mantissa self.now.scale
+                ≡ (result.negative, result.mantissa, result.scale)
+        }
+    {
+        self.cut(self.negative)
+    }
+
+    /// The value rounded up to a whole number
+    pub fn ceil(&self) -> Decimal
+        ensures {
+            specs.cut (not self.now.negative) self.now.negative self.now.mantissa self.now.scale
+                ≡ (result.negative, result.mantissa, result.scale)
+        }
+    {
+        self.cut(!self.negative)
+    }
+
+    /// The digits after the point cut off, with the sign kept, and one more where `away` and they weren't all 0
+    fn cut(&self, away: bool) -> Decimal
+        ensures {
+            specs.cut away self.now.negative self.now.mantissa self.now.scale
+                ≡ (result.negative, result.mantissa, result.scale)
+        }
+    {
+        if self.scale == 0 {
+            return *self;
+        }
+        let (q, r) = wide(self.mantissa).div_rem(power(self.scale));
+        let q = if away && !r.is_zero() { q + U256::from_u64(1) } else { q };
+        Decimal { negative: self.negative, scale: 0, mantissa: to_u128(q) }
+    }
+
+    /// The order of the two values. Two zeros are equal, whatever their signs and scales.
+    pub fn cmp(&self, other: &Decimal) -> Ordering
+        ensures {
+            result ≡ specs.order self.now.negative self.now.mantissa self.now.scale other.now.negative
+            other.now.mantissa other.now.scale
+        }
+    {
+        let x = wide(self.mantissa) * power(28 - self.scale);
+        let y = wide(other.mantissa) * power(28 - other.scale);
+        let zero = U256::from_u64(0);
+        // Each side takes the value that is above 0 on its own side and the one below 0 from the other side.
+        let (x_up, x_down) = if self.negative { (zero, x) } else { (x, zero) };
+        let (y_up, y_down) = if other.negative { (zero, y) } else { (y, zero) };
+        let left = x_up + y_down;
+        let right = y_up + x_down;
+        if left.is_below(right) {
+            Ordering::Less
+        } else if right.is_below(left) {
+            Ordering::Greater
+        } else {
+            Ordering::Equal
+        }
+    }
+}
+
+impl PartialEq for Decimal {
+    ghost eq = { λ a b. specs.same a.negative a.mantissa a.scale b.negative b.mantissa b.scale };
+
+    fn eq(&self, other: &Decimal) -> bool {
+        self.cmp(other) == Ordering::Equal
+    }
+}

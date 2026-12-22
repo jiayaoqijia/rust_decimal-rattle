@@ -1,0 +1,155 @@
+// Copyright 2026 The rust_decimal-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Reading a decimal, as the crate's `from_str` reads one without an exponent: a sign first, digits with at most one
+//! point, and `_` between them. Digits past scale 28, or past 96 bits after the point, are cut, and the first of them
+//! rounds the last kept digit up if it is 5 or more. This part is tested against the crate, and proved only to end
+//! without overflow.
+
+use crate::{Decimal, Error};
+use core::str::FromStr;
+
+/// Where the crate takes its 128-bit way
+const WILL_OVERFLOW_U64: u128 = 1_844_674_407_370_955_106;
+
+fn message(text: &str) -> Error {
+    Error::ErrorString(String::from(text))
+}
+
+/// The error for a byte that can't stand where it is
+fn invalid(byte: u8) -> Error {
+    if byte == b'.' {
+        message("Invalid decimal: two decimal points")
+    } else if byte == b'_' {
+        message("Invalid decimal: must start lead with a number")
+    } else {
+        message("Invalid decimal: unknown character")
+    }
+}
+
+impl Decimal {
+    /// The decimal that the text writes, or an error with the crate's message
+    pub fn from_str(text: &str) -> Result<Decimal, Error> {
+        read(text)
+    }
+}
+
+impl FromStr for Decimal {
+    type Err = Error;
+
+    fn from_str(text: &str) -> Result<Decimal, Error> {
+        read(text)
+    }
+}
+
+/// The decimal that the text writes, or an error with the crate's message
+fn read(text: &str) -> Result<Decimal, Error> {
+    let bytes = text.as_bytes();
+    let n = bytes.len();
+    if n == 0 {
+        return Err(message("Invalid decimal: empty"));
+    }
+    let mut value: u128 = 0;
+    let mut scale: u32 = 0;
+    let mut point = false;
+    let mut has = false;
+    let mut wide = false;
+    let mut negative = false;
+    let mut i = 0;
+    if bytes[0] == b'-' {
+        negative = true;
+        i = 1;
+    } else if bytes[0] == b'+' {
+        i = 1;
+    }
+    while i < n {
+        let b = bytes[i];
+        if b >= b'0' && b <= b'9' {
+            let digit = (b - b'0') as u128;
+            if wide {
+                let next = value * 10 + digit;
+                if next >= 1u128 << 96 {
+                    if !point {
+                        return Err(message("Invalid decimal: overflow from too many digits"));
+                    }
+                    return round_tail(value, bytes, i, scale, point, negative);
+                }
+                value = next;
+                if point {
+                    scale += 1;
+                }
+                if i + 1 < n && point && scale >= 28 {
+                    let mut j = i + 1;
+                    while j < n && bytes[j] == b'_' {
+                        j += 1;
+                    }
+                    if j == n {
+                        return Ok(Decimal { negative: negative && value != 0, scale, mantissa: value });
+                    }
+                    return round_tail(value, bytes, j, scale, point, negative);
+                }
+            } else {
+                value = value * 10 + digit;
+                if point {
+                    scale += 1;
+                }
+                if i + 1 < n && point && scale >= 28 {
+                    return round_tail(value, bytes, i + 1, scale, point, negative);
+                }
+                wide = value >= WILL_OVERFLOW_U64;
+            }
+            has = true;
+        } else if b == b'.' && !point {
+            point = true;
+        } else if b == b'_' && has {
+        } else {
+            return Err(invalid(b));
+        }
+        i += 1;
+    }
+    if !has {
+        return Err(message("Invalid decimal: no digits found"));
+    }
+    Ok(Decimal { negative: negative && value != 0, scale, mantissa: value })
+}
+
+/// Rounds on the byte at `at` and checks the bytes after it
+fn round_tail(value: u128, bytes: &[u8], at: usize, scale: u32, point: bool, negative: bool) -> Result<Decimal, Error>
+    requires { (value < 2 ^ 96) × (scale ≤ 28) × (at < length bytes.now) }
+{
+    let next = bytes[at];
+    let digit = if next >= b'0' && next <= b'9' {
+        next - b'0'
+    } else if next == b'_' || (next == b'.' && !point) {
+        0
+    } else {
+        return Err(invalid(next));
+    };
+    let mut value = value;
+    let mut scale = scale;
+    if digit >= 5 {
+        value += 1;
+        if value >= 1u128 << 96 {
+            if scale == 0 {
+                return Err(message("Invalid decimal: overflow from mantissa after rounding"));
+            }
+            value = (value + 4) / 10;
+            scale -= 1;
+        }
+    }
+    let mut seen_dot = point || next == b'.';
+    let mut j = at + 1;
+    while j < bytes.len() {
+        let b = bytes[j];
+        if b == b'.' {
+            if seen_dot {
+                return Err(message("Invalid decimal: two decimal points"));
+            }
+            seen_dot = true;
+        } else if !(b >= b'0' && b <= b'9') && b != b'_' {
+            return Err(invalid(b));
+        }
+        j += 1;
+    }
+    Ok(Decimal { negative: negative && value != 0, scale, mantissa: value })
+}

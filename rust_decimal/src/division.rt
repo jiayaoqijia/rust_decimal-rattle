@@ -1,0 +1,166 @@
+// Copyright 2026 The rust_decimal-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Division, in the crate's steps. A quotient that the first division makes exact keeps the scale s1 - s2, brought up
+//! to 0 if that is below. Any other is worked out a few digits at a time: each step adds as many digits as keep the
+//! quotient below 2^96, at most 9 and up to scale 28, until the remainder is 0; where no more fit, it is rounded half
+//! to even. Then the crate drops zeros at the end, 8 at a time while the low 32 bits are 0, then 4, 2 and 1 once each.
+//! This part is tested against the crate, and proved only to end without overflow.
+
+use crate::rounding::{limit, power, to_u128, wide};
+use crate::Decimal;
+use ruint::U256;
+
+/// 2^96, the first mantissa that doesn't fit
+const LIMIT: u128 = 79_228_162_514_264_337_593_543_950_336;
+
+impl Decimal {
+    /// The quotient, or None if the divisor is 0 or the quotient doesn't fit
+    pub fn checked_div(self, other: Decimal) -> Option<Decimal> {
+        if other.mantissa == 0 {
+            return None;
+        }
+        if self.mantissa == 0 {
+            return Some(Decimal::ZERO);
+        }
+        let negative = self.negative != other.negative;
+        let m2 = other.mantissa;
+        let (first, rest) = if self.mantissa < 18_446_744_073_709_551_616 && m2 < 18_446_744_073_709_551_616 {
+            let a = self.mantissa as u64;
+            let d = m2 as u64;
+            ((a / d) as u128, (a % d) as u128)
+        } else {
+            (self.mantissa / m2, self.mantissa % m2)
+        };
+        if rest == 0 {
+            if self.scale >= other.scale {
+                return Some(Decimal { negative, scale: self.scale - other.scale, mantissa: first });
+            }
+            let v = wide(first) * power(other.scale - self.scale);
+            if !v.is_below(limit()) {
+                return None;
+            }
+            return Some(Decimal { negative, scale: 0, mantissa: to_u128(v) });
+        }
+        // The scale plus 28, so that it is never below 0. Every value here is below 2^127.
+        let mut level = self.scale + 28 - other.scale;
+        let mut q = first;
+        let mut r = rest;
+        let mut going = true;
+        while going && level < 56 {
+            if r == 0 {
+                if level >= 28 {
+                    going = false;
+                } else {
+                    let k = if 28 - level < 9 { 28 - level } else { 9 };
+                    let next = q * ten(k);
+                    if next >= LIMIT {
+                        return None;
+                    }
+                    q = next;
+                    level += k;
+                }
+            } else {
+                let k = match find_scale(q, level) {
+                    Some(k) => k,
+                    None => return None,
+                };
+                if k == 0 {
+                    going = false;
+                } else {
+                    let p = ten(k);
+                    let scaled = r * p;
+                    // A divisor below 2^32 leaves less than 2^62 to divide, which 64 bits divide faster
+                    let (extra, left) = if m2 < 4_294_967_296 {
+                        let s = scaled as u64;
+                        let d = m2 as u64;
+                        ((s / d) as u128, (s % d) as u128)
+                    } else {
+                        (scaled / m2, scaled % m2)
+                    };
+                    let next = q * p + extra;
+                    level += k;
+                    if next >= LIMIT {
+                        // One digit too many: drop it, rounding half to even on it and on what is left
+                        if level < 29 {
+                            return None;
+                        }
+                        let base = next / 10;
+                        let digit = next % 10;
+                        let up = digit > 5 || (digit == 5 && (left != 0 || base % 2 == 1));
+                        return finish(if up { base + 1 } else { base }, level - 1, negative);
+                    }
+                    q = next;
+                    r = left;
+                }
+            }
+        }
+        if r != 0 && (m2 < r + r || (r + r == m2 && q % 2 == 1)) {
+            // No more digits fit: round on the remainder
+            q += 1;
+            if q == LIMIT {
+                if level < 29 {
+                    return None;
+                }
+                q = 7_922_816_251_426_433_759_354_395_034;
+                level -= 1;
+            }
+        }
+        finish(q, level, negative)
+    }
+}
+
+/// The quotient q at scale level - 28, with the crate's zeros at the end dropped: 8 at a time while the low 32 bits
+/// are 0, then 4, 2 and 1 once each
+fn finish(q: u128, level: u32, negative: bool) -> Option<Decimal>
+    requires { (q < 2 ^ 127) × (level ≤ 56) }
+{
+    if q >= LIMIT || level < 28 {
+        return None;
+    }
+    let mut mantissa = q;
+    let mut k = level - 28;
+    'eights: while k >= 8 && mantissa % 4_294_967_296 == 0 && mantissa % 100_000_000 == 0 {
+        mantissa /= 100_000_000;
+        k -= 8;
+    }
+    if k >= 4 && mantissa % 10_000 == 0 {
+        mantissa /= 10_000;
+        k -= 4;
+    }
+    if k >= 2 && mantissa % 100 == 0 {
+        mantissa /= 100;
+        k -= 2;
+    }
+    if k >= 1 && mantissa % 10 == 0 {
+        mantissa /= 10;
+        k -= 1;
+    }
+    Some(Decimal { negative: negative && mantissa != 0, scale: k, mantissa })
+}
+
+/// 10^k, for k up to 9
+fn ten(k: u32) -> u128
+    requires { k ≤ 9 }
+    ensures { result ≡ 10 ^ k }
+    ensures small { result ≤ 1000000000 }
+{
+    power(k).wrapping_to_u64() as u128
+}
+
+/// How many digits the crate adds in one step: the most, up to 9 and up to scale 28, that keep q below 2^96. None
+/// where the scale is below 0 and the step can't bring it to 0, as the crate's `find_scale` says.
+fn find_scale(q: u128, level: u32) -> Option<u32>
+    requires { (level ≤ 56) × (q < 2 ^ 96) }
+    ensures { elim result [ Some it ↦ (it ≤ 9) × (level + it ≤ 56) | None ↦ ⊤ ] }
+{
+    let cap = if 56 - level < 9 { 56 - level } else { 9 };
+    let mut k = 0;
+    while k < cap && q * ten(k + 1) < LIMIT {
+        k += 1;
+    }
+    if level < 28 && (k == 0 || (k < 9 && level + k < 28)) {
+        return None;
+    }
+    Some(k)
+}

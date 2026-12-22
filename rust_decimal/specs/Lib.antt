@@ -1,0 +1,15 @@
+-- Copyright 2026 The rust_decimal-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the contracts mean. A decimal is a sign, a scale from 0 to 28 and a mantissa below 2^96, and stands for
+-- ±mantissa / 10^scale. `Rounding` says how a value that needs more than 96 bits is brought back into range, and
+-- `Arithmetic` what each operation gives.
+
+pub mod Rounding
+pub mod Arithmetic
+pub mod Text
+pub mod Laws
+
+pub from Rounding use *
+pub from Arithmetic use *
+pub from Text use *

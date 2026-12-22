@@ -1,0 +1,189 @@
+-- Copyright 2026 The rust_decimal-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Laws of the definitions, for the proofs and for callers.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.rust_decimal.specs.Rounding use fit, fit_from, half_even, limit, max_scale
+from RattleGenerated.Prelude use min
+from native.Bool use eqb, ltb
+from native.Nat use div-lt_iff_lt-mul, mod-eq_of_lt, mul-le-mul, pow-le-pow_right
+from Rattle.rust_decimal.specs.Arithmetic use fitted, order, product, signed, whole
+from std.Bool use beq, xor
+from std.Bool use not, ◌&&◌, ◌||◌
+from std.Logic use inl, inr, ◌⊎◌
+from Rattle.core.specs.Traits.Cmp use Ordering, by_tests, int_cmp
+from RattleIntegers.Integer use negative_part, positive_part
+from std.Bool use Bool, cond
+from native.List use replicate
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Bool use false, true
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- The powers of 10 that the code uses fit in 256 bits.
+pub ten_small : (i : ℕ) → i ≤ 60 → 10 ^ i < 2 ^ 255
+ten_small i small = let up : 10 ^ i ≤ 10 ^ 60 = pow-le-pow_right {n = 10} (omega) small in omega (up)
+
+pub ten_positive : (i : ℕ) → 0 < 10 ^ i
+ten_positive i = let up : 10 ^ 0 ≤ 10 ^ i = pow-le-pow_right {n = 10} (omega) {i = 0} {j = i} (omega) in omega (up)
+
+-- The powers of 10 that a step of the division takes
+pub ten_word : (k : ℕ) → k ≤ 9 → 10 ^ k % 2 ^ 64 ≡ 10 ^ k
+ten_word k small = mod-eq_of_lt (let up : 10 ^ k ≤ 10 ^ 9 = pow-le-pow_right {n = 10} (omega) small in omega (up))
+
+pub ten_nine : (k : ℕ) → k ≤ 9 → 10 ^ k ≤ 1000000000
+ten_nine k small = let up : 10 ^ k ≤ 10 ^ 9 = pow-le-pow_right {n = 10} (omega) small in omega (up)
+
+-- A step of the division stays below 2^127.
+pub step_small : (a b : ℕ) → a < 2 ^ 96 → b ≤ 1000000000 → a * b < 2 ^ 126
+step_small a b below small =
+    let up : a * b ≤ (2 ^ 96 - 1) * 1000000000 =
+      mul-le-mul {n₁ = a} {m₁ = b} {n₂ = 2 ^ 96 - 1} {m₂ = 1000000000} (omega) small in
+    omega only (up)
+
+pub word_step : (a b : ℕ) → a < 2 ^ 32 → b ≤ 1000000000 → a * b < 2 ^ 62
+word_step a b below small =
+    let up : a * b ≤ (2 ^ 32 - 1) * 1000000000 =
+      mul-le-mul {n₁ = a} {m₁ = b} {n₂ = 2 ^ 32 - 1} {m₂ = 1000000000} (omega) small in
+    omega only (up)
+
+-- The whole part of a value with digits after the point, and one more, still fits.
+pub cut_small : (m s : ℕ) → 0 < s → m < 2 ^ 96 → m / 10 ^ s + 1 < 2 ^ 96
+cut_small m s past small =
+    let ten : 10 ≤ 10 ^ s = pow-le-pow_right {n = 10} (omega) {i = 1} {j = s} (omega) in
+    let wide : (2 ^ 96 - 1) * 10 ≤ (2 ^ 96 - 1) * 10 ^ s =
+      mul-le-mul {n₁ = 2 ^ 96 - 1} {m₁ = 10} {n₂ = 2 ^ 96 - 1} {m₂ = 10 ^ s} (omega) ten in
+    let under : m / 10 ^ s < 2 ^ 96 - 1 =
+      (div-lt_iff_lt-mul {k = 10 ^ s} {x = m} {y = 2 ^ 96 - 1} (ten_positive s)).1 (omega only (wide, small)) in
+    omega only (under)
+
+-- The search starts at scale min(s, 28) below s.
+pub fit_start : (v s : ℕ) → fit v s ≡ fit_from (suc s - (s - 28)) v s (s - 28)
+fit_start v s = let same : suc (min s max_scale) ≡ suc s - (s - 28) = grind in ap (λ n. fit_from n v s (s - 28)) same
+
+-- Where v rounded at 10^k fits, that is the answer.
+pub fit_found : (v s k : ℕ) → k ≤ s → ltb (half_even v (10 ^ k)) limit ≡ true
+    → fit_from (suc s - k) v s k ≡ some (half_even v (10 ^ k), s - k)
+fit_found v s k below fits =
+    let more : suc s - k ≡ suc (s - k) = omega in rw more (grind_qf only (fits))
+
+-- Where it doesn't, the search goes on at k + 1.
+pub fit_next : (v s k : ℕ) → k ≤ s → ltb (half_even v (10 ^ k)) limit ≡ false
+    → fit_from (suc s - k) v s k ≡ fit_from (suc s - suc k) v s (suc k)
+fit_next v s k below misses =
+    let more : suc s - k ≡ suc (s - k) = omega in
+    let less : s - k ≡ suc s - suc k = omega in
+    rw (more, less) (grind_qf only (misses))
+
+-- Past s, there is none.
+pub fit_past : (v s k : ℕ) → s < k → fit_from (suc s - k) v s k ≡ none
+fit_past v s k past = let gone : suc s - k ≡ 0 = omega in rw gone refl
+
+-- v itself, where it is below 2^96 at a scale of 28 or less
+pub half_even_one : (v : ℕ) → half_even v 1 ≡ v
+half_even_one v = grind
+
+pub fit_small : (v s : ℕ) → s ≤ 28 → v < 2 ^ 96 → fit v s ≡ some (v, s)
+fit_small v s low small =
+    let start : s - 28 ≡ 0 = omega in
+    let one : half_even v (10 ^ 0) ≡ v = half_even_one v in
+    let fits : ltb (half_even v (10 ^ 0)) limit ≡ true = rw one (grind_qf only (small)) in
+    grind only (fit_start v s, start, fit_found v s 0 (omega) fits, one)
+
+-- Zeros, one at a time
+pub replicate_none : (x : ℕ) → replicate 0 x ≡ []
+unfolding native.List.replicate
+replicate_none x = refl
+
+pub replicate_more : (i x : ℕ) → replicate (i + 1) x ≡ replicate i x ++ [ x ]
+unfolding native.List.replicate
+replicate_more zero x = refl
+replicate_more (suc i) x =
+    let up : suc i + 1 ≡ suc (i + 1) = omega in
+    rw (up, replicate_more i x) refl
+
+-- A mantissa at scale up to 28, times the 10^(28 - scale) that takes it to scale 28, stays below 2^254, so that two
+-- of them add up to less than 2^255.
+pub scaled_small : (m k : ℕ) → m < 2 ^ 96 → k ≤ 28 → m * 10 ^ k < 2 ^ 254
+scaled_small m k small low =
+    let up : 10 ^ k ≤ 10 ^ 28 = pow-le-pow_right {n = 10} (omega) low in
+    let both : m * 10 ^ k ≤ (2 ^ 96 - 1) * 10 ^ 28 = mul-le-mul {n₁ = m} {m₁ = 10 ^ k} {n₂ = 2 ^ 96 - 1} {m₂ = 10 ^ 28} (omega only small) up in
+    omega only (both)
+
+-- The two parts of a signed value
+pub signed_up : (negative : Bool) (x : ℕ) → positive_part (signed negative x) ≡ cond negative 0 x
+signed_up false x = refl
+signed_up true zero = refl
+signed_up true (suc x) = refl
+
+pub signed_down : (negative : Bool) (x : ℕ) → negative_part (signed negative x) ≡ cond negative x 0
+signed_down false x = refl
+signed_down true zero = refl
+signed_down true (suc x) = refl
+
+-- The order of two decimals is that of the two sides, each with what is above 0 on one side and below 0 on the other
+pub order_by_sides : (n1 : Bool) (m1 s1 : ℕ) (n2 : Bool) (m2 s2 : ℕ)
+    → order n1 m1 s1 n2 m2 s2
+      ≡ by_tests
+          (ltb (cond n1 0 (m1 * 10 ^ (28 - s1)) + cond n2 (m2 * 10 ^ (28 - s2)) 0)
+            (cond n2 0 (m2 * 10 ^ (28 - s2)) + cond n1 (m1 * 10 ^ (28 - s1)) 0))
+          (ltb (cond n2 0 (m2 * 10 ^ (28 - s2)) + cond n1 (m1 * 10 ^ (28 - s1)) 0)
+            (cond n1 0 (m1 * 10 ^ (28 - s1)) + cond n2 (m2 * 10 ^ (28 - s2)) 0))
+order_by_sides n1 m1 s1 n2 m2 s2 =
+    rw (signed_up n1 (m1 * 10 ^ (28 - s1)), signed_down n1 (m1 * 10 ^ (28 - s1)), signed_up n2 (m2 * 10 ^ (28 - s2)),
+      signed_down n2 (m2 * 10 ^ (28 - s2))) refl
+
+-- Products of mantissas
+pub small_product : (a b : ℕ) → a < 2 ^ 32 → b < 2 ^ 32 → a * b < 2 ^ 64
+small_product a b x y =
+    let both : a * b ≤ (2 ^ 32 - 1) * (2 ^ 32 - 1) =
+      mul-le-mul {n₁ = a} {m₁ = b} {n₂ = 2 ^ 32 - 1} {m₂ = 2 ^ 32 - 1} (omega only (x)) (omega only (y)) in
+    omega only (both)
+
+pub large_product : (a b : ℕ) → a < 2 ^ 96 → b < 2 ^ 96 → a * b < 2 ^ 192
+large_product a b x y =
+    let both : a * b ≤ (2 ^ 96 - 1) * (2 ^ 96 - 1) =
+      mul-le-mul {n₁ = a} {m₁ = b} {n₂ = 2 ^ 96 - 1} {m₂ = 2 ^ 96 - 1} (omega only (x)) (omega only (y)) in
+    omega only (both)
+
+-- Rounding gives at most one more than cutting
+pub half_even_le : (v p : ℕ) → half_even v p ≤ v / p + 1
+half_even_le v p = grind
+
+-- The paths of `product`
+pub differ_is_xor : (a b : Bool) → not (beq a b) ≡ xor a b
+unfolding xor
+differ_is_xor false false = refl
+differ_is_xor false true = refl
+differ_is_xor true false = refl
+differ_is_xor true true = refl
+
+pub product_exact : (n1 : Bool) (m1 s1 : ℕ) (n2 : Bool) (m2 s2 : ℕ) → ¬ (m1 ≡ 0) → ¬ (m2 ≡ 0) → m1 < 2 ^ 32
+    → m2 < 2 ^ 32 → s1 + s2 ≤ 28 → product n1 m1 s1 n2 m2 s2 ≡ some (xor n1 n2, m1 * m2, s1 + s2)
+product_exact n1 m1 s1 n2 m2 s2 a b c d e = grind_qf only (a, b, c, d, e)
+
+pub product_rounded : (n1 : Bool) (m1 s1 : ℕ) (n2 : Bool) (m2 s2 : ℕ) → ¬ (m1 ≡ 0) → ¬ (m2 ≡ 0) → m1 < 2 ^ 32
+    → m2 < 2 ^ 32 → 28 < s1 + s2 → s1 + s2 ≤ 47
+    → product n1 m1 s1 n2 m2 s2
+      ≡ some (xor n1 n2 && not (eqb (half_even (m1 * m2) (10 ^ (s1 + s2 - 28))) 0),
+        half_even (m1 * m2) (10 ^ (s1 + s2 - 28)), 28)
+product_rounded n1 m1 s1 n2 m2 s2 a b c d e f = grind_qf only (a, b, c, d, e, f)
+
+pub product_large : (n1 : Bool) (m1 s1 : ℕ) (n2 : Bool) (m2 s2 : ℕ) → ¬ (m1 ≡ 0) → ¬ (m2 ≡ 0)
+    → (2 ^ 32 ≤ m1) ⊎ (2 ^ 32 ≤ m2) → product n1 m1 s1 n2 m2 s2 ≡ fitted (xor n1 n2) (m1 * m2) (s1 + s2)
+product_large n1 m1 s1 n2 m2 s2 a b (inl c) = grind_qf only (a, b, c)
+product_large n1 m1 s1 n2 m2 s2 a b (inr c) = grind_qf only (a, b, c)
+
+-- Taking away a smaller word, modulo 2^256
+pub word_less : (x y : ℕ) → y ≤ x → x < 2 ^ 256 → (x + 2 ^ 256 - y) % 2 ^ 256 ≡ x - y
+word_less x y below small =
+    let moved : x + 2 ^ 256 - y ≡ (x - y) + 2 ^ 256 * 1 = omega in
+    rw moved (grind only (small, below))
+
+-- A number whose quotient by a mantissa fits in 96 bits is below 2^192
+pub quotient_small : (n m : ℕ) → 0 < m → m < 2 ^ 96 → n / m < 2 ^ 96 → n < 2 ^ 192
+quotient_small n m positive small fits =
+    let under : n < 2 ^ 96 * m = (div-lt_iff_lt-mul {k = m} {x = n} {y = 2 ^ 96} positive).0 fits in
+    let most : 2 ^ 96 * m ≤ 2 ^ 96 * (2 ^ 96 - 1) =
+      mul-le-mul {n₁ = 2 ^ 96} {m₁ = m} {n₂ = 2 ^ 96} {m₂ = 2 ^ 96 - 1} (omega) (omega only (small)) in
+    omega only (under, most)

@@ -1,0 +1,72 @@
+-- Copyright 2026 The rust_decimal-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What each loop keeps, and why it ends.
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleGenerated.Prelude use ⊤
+from Rattle.rust_decimal.crate.given use
+    division-find_scale-given, division-finish-given, division-impl-Decimal-checked_div-given, parse-read-given,
+    parse-round_tail-given, rounding-fit-given, rounding-power-given, text-zeros-given
+from native.List use length
+from std.Bool use cond, false
+from std.Logic use ◌⊎◌
+from native.List use replicate
+from std.List use ◌++◌
+from Rattle.rust_decimal.specs use fit, fit_from
+from std.Path use ◌≡◌
+
+abbrev pub rounding-power {𝓁} : rounding-power-given {𝓁, _}
+rounding-power = record {
+  loop-i = λ now. (now.p ≡ 10 ^ now.i) × (now.i ≤ now.k) × (now.k ≤ 60);
+  loop-i-measure = λ now. now.k - now.i;
+}
+
+abbrev pub rounding-fit {𝓁} : rounding-fit-given {𝓁, _}
+rounding-fit = record {
+  loop-k = λ now.
+    (fit now.v now.s ≡ fit_from (suc now.s - now.k) now.v now.s now.k) × (now.s - 28 ≤ now.k) × (now.s ≤ 56)
+      × (now.limit ≡ 2 ^ 96);
+  loop-k-measure = λ now. suc now.s - now.k;
+}
+
+abbrev pub text-zeros {𝓁} : text-zeros-given {𝓁, _}
+text-zeros = record {
+  loop-i = λ now. (now.out.old ≡ now.args.out.old ++ replicate now.i 48) × (now.i ≤ now.n);
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub division-impl-Decimal-checked_div {𝓁} : division-impl-Decimal-checked_div-given {𝓁, _}
+division-impl-Decimal-checked_div = record {
+  loop-going = λ now. (now.level ≤ 56) × (now.q < 2 ^ 96) × (now.r < now.m2) × (now.m2 < 2 ^ 96);
+  loop-going-measure = λ now. 56 - now.level + cond now.going 1 0;
+}
+
+abbrev pub division-finish {𝓁} : division-finish-given {𝓁, _}
+division-finish = record {
+  eights = λ now. (now.mantissa < 2 ^ 96) × (now.k ≤ 28);
+  eights-measure = λ now. now.k;
+}
+
+abbrev pub division-find_scale {𝓁} : division-find_scale-given {𝓁, _}
+division-find_scale = record {
+  loop-k = λ now. (now.k ≤ now.cap) × (now.cap ≤ 9) × (now.level + now.cap ≤ 56);
+  loop-k-measure = λ now. now.cap - now.k;
+}
+
+abbrev pub parse-read {𝓁} : parse-read-given {𝓁, _}
+parse-read = record {
+  loop-i = λ now. (now.value < 2 ^ 96) × (now.scale ≤ 28) × ((now.wide ≡ false) → now.value < 1844674407370955106)
+    × ((now.scale < 28) ⊎ (now.n ≤ now.i)) × (now.n ≡ length now.bytes.now);
+  loop-i-measure = λ now. now.n - now.i;
+  loop-j = λ now. (now.i < now.j) × (now.j ≤ now.n) × (now.n ≡ length now.bytes.now);
+  loop-j-measure = λ now. now.n - now.j;
+}
+
+abbrev pub parse-round_tail {𝓁} : parse-round_tail-given {𝓁, _}
+parse-round_tail = record {
+  loop-j = λ now. ⊤;
+  loop-j-measure = λ now. length now.bytes - now.j;
+}

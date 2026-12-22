@@ -1,0 +1,15 @@
+-- Copyright 2026 The rust_decimal-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- `==` compares values, so it is an equivalence.
+from Rattle.core.specs.Traits.Cmp use IsPartialEquivalence
+from Rattle.rust_decimal.specs use same
+from Rattle.rust_decimal.types use Decimal
+from std.Path use ◌≡◌
+
+pub impl-PartialEq-for-Decimal-laws :
+    IsPartialEquivalence (λ (a b : Decimal). same a.negative a.mantissa a.scale b.negative b.mantissa b.scale)
+impl-PartialEq-for-Decimal-laws = record {
+  symm = λ x y. grind;
+  trans = λ x y z first second. grind only (first, second);
+}

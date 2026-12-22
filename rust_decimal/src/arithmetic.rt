@@ -1,0 +1,138 @@
+// Copyright 2026 The rust_decimal-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Addition, subtraction and multiplication. Each works out the exact answer in 256 bits, and `fit` brings it back to
+//! 96 bits where it needs more.
+
+use crate::rounding::{fit, power, round_at, to_u128, wide};
+use crate::Decimal;
+use ruint::U256;
+
+ghost { from std.Option use none, some };
+
+impl Decimal {
+    /// The sum, or None if it doesn't fit even at scale 0
+    pub fn checked_add(self, other: Decimal) -> Option<Decimal>
+        ensures {
+            elim result [
+              | Some it ↦ specs.add_sub false self.negative self.mantissa self.scale other.negative other.mantissa other.scale
+                  ≡ some (it.negative, it.mantissa, it.scale)
+              | None ↦ specs.add_sub false self.negative self.mantissa self.scale other.negative other.mantissa other.scale
+                  ≡ none
+            ]
+        }
+    {
+        add_sub(self, other, false)
+    }
+
+    /// The difference, or None if it doesn't fit even at scale 0
+    pub fn checked_sub(self, other: Decimal) -> Option<Decimal>
+        ensures {
+            elim result [
+              | Some it ↦ specs.add_sub true self.negative self.mantissa self.scale other.negative other.mantissa other.scale
+                  ≡ some (it.negative, it.mantissa, it.scale)
+              | None ↦ specs.add_sub true self.negative self.mantissa self.scale other.negative other.mantissa other.scale
+                  ≡ none
+            ]
+        }
+    {
+        add_sub(self, other, true)
+    }
+
+    /// The product, or None if it doesn't fit even at scale 0
+    pub fn checked_mul(self, other: Decimal) -> Option<Decimal>
+        ensures {
+            elim result [
+              | Some it ↦ specs.product self.negative self.mantissa self.scale other.negative other.mantissa other.scale
+                  ≡ some (it.negative, it.mantissa, it.scale)
+              | None ↦ specs.product self.negative self.mantissa self.scale other.negative other.mantissa other.scale
+                  ≡ none
+            ]
+        }
+    {
+        if self.mantissa == 0 || other.mantissa == 0 {
+            return Some(Decimal::ZERO);
+        }
+        let negative = self.negative != other.negative;
+        let scale = self.scale + other.scale;
+        if self.mantissa < 1u128 << 32 && other.mantissa < 1u128 << 32 {
+            if scale > 47 {
+                return Some(Decimal::ZERO);
+            }
+            let product = self.mantissa * other.mantissa;
+            if scale > 28 {
+                let rounded = to_u128(round_at(wide(product), power(scale - 28)));
+                return Some(Decimal { negative: negative && rounded != 0, scale: 28, mantissa: rounded });
+            }
+            return Some(Decimal { negative, scale, mantissa: product });
+        }
+        match fit(wide(self.mantissa) * wide(other.mantissa), scale) {
+            Some((mantissa, scale)) => Some(Decimal { negative, scale, mantissa }),
+            None => None,
+        }
+    }
+}
+
+/// a + b, or a - b where `subtract`, as the crate gives it
+fn add_sub(a: Decimal, b: Decimal, subtract: bool) -> Option<Decimal>
+    ensures {
+        elim result [
+          | Some it ↦ specs.add_sub subtract a.negative a.mantissa a.scale b.negative b.mantissa b.scale
+          ≡ some (it.negative, it.mantissa, it.scale)
+          | None ↦ specs.add_sub subtract a.negative a.mantissa a.scale b.negative b.mantissa b.scale ≡ none
+        ]
+    }
+{
+    if a.mantissa == 0 {
+        let negative = if subtract && b.mantissa != 0 { !b.negative } else { b.negative };
+        return Some(Decimal { negative, scale: b.scale, mantissa: b.mantissa });
+    }
+    if b.mantissa == 0 {
+        return Some(a);
+    }
+    let scale = larger(a.scale, b.scale);
+    let x = scaled(a, scale);
+    let y = scaled(b, scale);
+    let differ = subtract != (a.negative != b.negative);
+    let (magnitude, negative) = if differ {
+        if !x.is_below(y) {
+            (less(x, y), a.negative && !y.is(&x))
+        } else {
+            (less(y, x), !a.negative)
+        }
+    } else {
+        (more(x, y), a.negative)
+    };
+    match fit(magnitude, scale) {
+        Some((mantissa, scale)) => Some(Decimal { negative, scale, mantissa }),
+        None => None,
+    }
+}
+
+fn larger(a: u32, b: u32) -> u32
+    ensures { result ≡ max a b }
+{
+    if a > b { a } else { b }
+}
+
+/// The mantissa of a brought to the larger scale
+fn scaled(a: Decimal, scale: u32) -> U256
+    requires { (a.scale ≤ scale) × (scale ≤ 28) }
+    ensures { (result ≡ a.mantissa * 10 ^ (scale - a.scale)) × (result < 2 ^ 254) }
+{
+    wide(a.mantissa) * power(scale - a.scale)
+}
+
+fn less(x: U256, y: U256) -> U256
+    requires { (y ≤ x) × (x < 2 ^ 254) }
+    ensures { result ≡ x - y }
+{
+    x - y
+}
+
+fn more(x: U256, y: U256) -> U256
+    requires { (x < 2 ^ 254) × (y < 2 ^ 254) }
+    ensures { (result ≡ x + y) × (result < 2 ^ 255) }
+{
+    x + y
+}

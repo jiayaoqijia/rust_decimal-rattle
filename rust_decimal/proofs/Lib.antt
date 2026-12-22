@@ -1,0 +1,34 @@
+-- Copyright 2026 The rust_decimal-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The answers to the goals that the default tactic leaves.
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+
+pub mod Order
+pub mod Product
+pub mod Text
+
+from Rattle.core.specs.Lemmas.Auto use auto
+pub from Rattle.rust_decimal.crate.proofs.Order use impl-Decimal-cmp-returns
+pub from Rattle.rust_decimal.crate.proofs.Product use
+    arithmetic-impl-Decimal-checked_mul-returns, arithmetic-impl-Decimal-checked_mul-returns-then-mantissa,
+    arithmetic-impl-Decimal-checked_mul-returns-then-scale-gt28, arithmetic-less-returns
+pub from Rattle.rust_decimal.crate.proofs.Text use text-impl-Decimal-to_string-from_utf8_unchecked-requires
+
+from Rattle.rust_decimal.specs.Laws use
+    cut_small, step_small, ten_nine, ten_word, word_step, fit_found, fit_next, fit_past, fit_small, fit_start, half_even_one,
+    ten_positive, ten_small
+from Rattle.rust_decimal.specs.Laws use
+    differ_is_xor, half_even_le, large_product, order_by_sides, quotient_small, replicate_more, replicate_none,
+    scaled_small, small_product
+from native.Nat use div-le_self
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends
+from std.List use append-nil, append_assoc
+
+pub ruleset default_tactic = (auto, cut_small, step_small, ten_nine, ten_word, word_step, fit_found, fit_next, fit_past, fit_small,
+    fit_start, half_even_one,
+    ten_positive, ten_small, replicate_more, replicate_none, order_by_sides, scaled_small, half_even_le, differ_is_xor, quotient_small,
+    large_product, small_product, div-le_self, equal_appends, append-nil, append_assoc)

@@ -1,0 +1,96 @@
+-- Copyright 2026 The rust_decimal-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What addition, subtraction and multiplication give, as a sign, a mantissa and a scale. They follow the crate: the
+-- exact answer, at the scale that the operation gives, brought into range by `fit`.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.rust_decimal.specs.Rounding use fit, half_even, limit, max_scale
+from native.Bool use eqb, leb, ltb
+from RattleGenerated.Prelude use max
+from std.Bool use Bool, cond, false, not, true, xor, ◌&&◌, ◌||◌
+from std.Option use Option, none, some
+from RattleIntegers.Integer use neg_ℤ, pos, ℤ
+from std.Path use ◌≡◌
+from Rattle.core.specs.Traits.Cmp use Ordering, int_cmp, is_eq
+from Rattle.rust_decimal.types use
+    AwayFromZero, MidpointAwayFromZero, MidpointNearestEven, MidpointTowardZero, RoundingStrategy, ToNegativeInfinity,
+    ToPositiveInfinity, ToZero
+
+-- A decimal as the contracts see it: its sign, its mantissa and its scale
+abbrev pub Parts : Type 0
+Parts = Bool × ℕ × ℕ
+
+-- The value at scale s, signed
+abbrev pub fitted : Bool → ℕ → ℕ → Option Parts
+fitted negative v s = elim (fit v s) [ none ↦ none | some it ↦ some (negative, it.0, it.1) ]
+
+-- a + b, or a - b where `subtract`. A 0 gives the other as it is, but for 0 - b, which is -b unless b is 0. Else the
+-- answer is exact at the larger scale, and rounded if it needs more than 96 bits. A difference that is 0 is not
+-- negative.
+abbrev pub add_sub : Bool → Bool → ℕ → ℕ → Bool → ℕ → ℕ → Option Parts
+add_sub subtract n1 m1 s1 n2 m2 s2 =
+    cond (eqb m1 0) (some (cond (subtract && not (eqb m2 0)) (not n2) n2, m2, s2))
+      (cond (eqb m2 0) (some (n1, m1, s1))
+        (cond (xor subtract (xor n1 n2))
+          (cond (leb (m2 * 10 ^ (max s1 s2 - s2)) (m1 * 10 ^ (max s1 s2 - s1)))
+            (fitted (n1 && not (eqb (m2 * 10 ^ (max s1 s2 - s2)) (m1 * 10 ^ (max s1 s2 - s1))))
+              (m1 * 10 ^ (max s1 s2 - s1) - m2 * 10 ^ (max s1 s2 - s2)) (max s1 s2))
+            (fitted (not n1) (m2 * 10 ^ (max s1 s2 - s2) - m1 * 10 ^ (max s1 s2 - s1)) (max s1 s2)))
+          (fitted n1 (m1 * 10 ^ (max s1 s2 - s1) + m2 * 10 ^ (max s1 s2 - s2)) (max s1 s2))))
+
+-- a * b. A 0 gives 0 at scale 0. Two mantissas below 2^32 with scales that add up to more than 47 give 0 at scale 0
+-- too, and below that a product that rounds to 0 is not negative. Else the exact product keeps its sign.
+abbrev pub product : Bool → ℕ → ℕ → Bool → ℕ → ℕ → Option Parts
+product n1 m1 s1 n2 m2 s2 =
+    cond (eqb m1 0 || eqb m2 0) (some (false, 0, 0))
+      (cond (ltb m1 (2 ^ 32) && ltb m2 (2 ^ 32))
+        (cond (ltb 47 (s1 + s2)) (some (false, 0, 0))
+          (cond (ltb max_scale (s1 + s2))
+            (some (xor n1 n2 && not (eqb (half_even (m1 * m2) (10 ^ (s1 + s2 - max_scale))) 0),
+              half_even (m1 * m2) (10 ^ (s1 + s2 - max_scale)), max_scale))
+            (some (xor n1 n2, m1 * m2, s1 + s2))))
+        (fitted (xor n1 n2) (m1 * m2) (s1 + s2)))
+
+-- A sign and a mantissa as a whole number, and that a 0 isn't negative
+abbrev pub signed : Bool → ℕ → ℤ
+signed negative m = cond negative (neg_ℤ (pos m)) (pos m)
+
+abbrev pub Signed : Bool → ℕ → Type 0
+Signed negative m = negative ≡ true → ¬ (m ≡ 0)
+
+-- The value times 10^28, which is a whole number for every decimal, and the order of two decimals by it
+abbrev pub whole : Bool → ℕ → ℕ → ℤ
+whole negative m s = signed negative (m * 10 ^ (max_scale - s))
+
+abbrev pub order : Bool → ℕ → ℕ → Bool → ℕ → ℕ → Ordering
+order n1 m1 s1 n2 m2 s2 = int_cmp (whole n1 m1 s1) (whole n2 m2 s2)
+
+-- Whether a value that is cut to q, with r left of p, goes up by one under each way of rounding. `negative` is the
+-- value's sign.
+abbrev pub goes_up : RoundingStrategy → Bool → ℕ → ℕ → ℕ → Bool
+goes_up MidpointNearestEven _ q r p = ltb p (2 * r) || (eqb (2 * r) p && eqb (q % 2) 1)
+goes_up MidpointAwayFromZero _ q r p = leb p (2 * r)
+goes_up MidpointTowardZero _ q r p = ltb p (2 * r)
+goes_up ToZero _ q r p = false
+goes_up AwayFromZero _ q r p = not (eqb r 0)
+goes_up ToNegativeInfinity negative q r p = negative && not (eqb r 0)
+goes_up ToPositiveInfinity negative q r p = not negative && not (eqb r 0)
+
+-- The value with at most dp digits after the point. A scale of dp or less is kept, and so is the sign of a 0. Else
+-- the rounded value has scale dp, and a 0 is not negative.
+abbrev pub rounded : RoundingStrategy → ℕ → Bool → ℕ → ℕ → Parts
+rounded way dp negative m s =
+    cond (leb s dp) (negative, m, s)
+      (cond (eqb m 0) (negative, 0, dp)
+        (let q = m / 10 ^ (s - dp) + cond (goes_up way negative (m / 10 ^ (s - dp)) (m % 10 ^ (s - dp)) (10 ^ (s - dp))) 1 0
+         in (negative && not (eqb q 0), q, dp)))
+
+abbrev pub same : Bool → ℕ → ℕ → Bool → ℕ → ℕ → Bool
+same n1 m1 s1 n2 m2 s2 = is_eq (order n1 m1 s1 n2 m2 s2)
+
+-- The whole part of a value, as `trunc`, `floor` and `ceil` give it: the digits after the point are cut off and the
+-- sign is kept, even where the whole part is 0. One is added where `away` and a digit that was cut off isn't 0. A
+-- value at scale 0 is kept as it is.
+abbrev pub cut : Bool → Bool → ℕ → ℕ → Parts
+cut away negative m s =
+    cond (eqb s 0) (negative, m, s) (negative, m / 10 ^ s + cond (away && not (eqb (m % 10 ^ s) 0)) 1 0, 0)

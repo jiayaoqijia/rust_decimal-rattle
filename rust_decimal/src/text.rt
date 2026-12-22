@@ -1,0 +1,71 @@
+// Copyright 2026 The rust_decimal-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The text of a decimal, as the crate's `Display` writes it without a precision: a `-` if the sign is negative, the
+//! digits of the mantissa with as many zeros in front as the scale needs, and a point before the last `scale` of them.
+
+use crate::Decimal;
+use std::fmt::{self, Display, Formatter};
+use std::str;
+
+ghost { from native.List use replicate };
+
+impl Decimal {
+    /// The text, such as `-12.50` for the mantissa 1250 at scale 2
+    pub fn to_string(&self) -> String
+        ensures { result ≡ specs.text self.now.negative self.now.mantissa self.now.scale }
+    {
+        let mut buffer = itoa::Buffer::new();
+        let spelled: &str = buffer.format(self.mantissa);
+        let digits: &[u8] = spelled.as_bytes();
+        let mut out: Vec<u8> = Vec::new();
+        if self.negative {
+            out.push(b'-');
+        }
+        pointed(&mut out, digits, self.scale as usize);
+        unsafe { String::from_utf8_unchecked(out) }
+    }
+}
+
+/// Appends the digits with a point before the last `scale` of them
+fn pointed(out: &mut Vec<u8>, digits: &[u8], scale: usize)
+    ensures { out.new ≡ out.old ++ specs.pointed digits.now scale }
+{
+    let len = digits.len();
+    if scale == 0 {
+        if len == 0 {
+            out.push(b'0');
+        } else {
+            out.extend_from_slice(digits);
+        }
+        return;
+    }
+    if len <= scale {
+        out.push(b'0');
+        out.push(b'.');
+        zeros(out, scale - len);
+        out.extend_from_slice(digits);
+        return;
+    }
+    let (whole, fraction) = digits.split_at(len - scale);
+    out.extend_from_slice(whole);
+    out.push(b'.');
+    out.extend_from_slice(fraction);
+}
+
+/// Appends n zeros
+fn zeros(out: &mut Vec<u8>, n: usize)
+    ensures { out.new ≡ out.old ++ replicate n 48 }
+{
+    let mut i = 0;
+    while i < n {
+        out.push(b'0');
+        i += 1;
+    }
+}
+
+impl Display for Decimal {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.to_string())
+    }
+}

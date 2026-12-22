@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="rust_decimal-rattle: a one, a decimal point and a zero, and a check mark, between brackets">
+  <rect width="128" height="128" rx="28" fill="#16213a"/>
+  <g fill="none" stroke="#4f6fa8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M26 34 H16 V94 H26"/>
+    <path d="M102 34 H112 V94 H102"/>
+  </g>
+  <g fill="none" stroke="#7fa7ff" stroke-width="6" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M30 42 L38 36 V74"/>
+    <ellipse cx="72" cy="55" rx="10" ry="19"/>
+  </g>
+  <circle cx="53" cy="72" r="4.5" fill="#7fa7ff"/>
+  <path d="M70 84 L80 94 L100 70" fill="none" stroke="#5fe3a1" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

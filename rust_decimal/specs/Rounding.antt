@@ -1,0 +1,32 @@
+-- Copyright 2026 The rust_decimal-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Rounding half to even, and the scale at which a value fits in 96 bits.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from native.Bool use eqb, ltb
+from RattleGenerated.Prelude use min
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.Option use Option, none, some
+
+-- The largest mantissa is 2^96 - 1, and the largest scale 28.
+abbrev pub limit : ℕ
+limit = 2 ^ 96
+
+abbrev pub max_scale : ℕ
+max_scale = 28
+
+-- v / p rounded to the nearest whole number, and to the even one of two that are as near
+abbrev pub half_even : ℕ → ℕ → ℕ
+half_even v p = cond (ltb p (2 * (v % p)) || (eqb (2 * (v % p)) p && eqb (v / p % 2) 1)) (v / p + 1) (v / p)
+
+-- From the k-th power of 10 on, and for at most `fuel` of them, the first at which v rounded fits, with the scale that
+-- is left of s
+abbrev pub fit_from : ℕ → ℕ → ℕ → ℕ → Option (ℕ × ℕ)
+fit_from zero _ _ _ = none
+fit_from (suc fuel) v s k =
+    cond (ltb (half_even v (10 ^ k)) limit) (some (half_even v (10 ^ k), s - k)) (fit_from fuel v s (suc k))
+
+-- v at scale s as a mantissa and a scale: at the largest scale up to s and up to 28 where v, rounded half to even,
+-- is below 2^96. None if it doesn't fit even at scale 0.
+abbrev pub fit : ℕ → ℕ → Option (ℕ × ℕ)
+fit v s = fit_from (suc (min s max_scale)) v s (s - max_scale)
