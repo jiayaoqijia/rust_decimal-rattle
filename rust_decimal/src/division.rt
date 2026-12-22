@@ -5,7 +5,8 @@
 //! to 0 if that is below. Any other is worked out a few digits at a time: each step adds as many digits as keep the
 //! quotient below 2^96, at most 9 and up to scale 28, until the remainder is 0; where no more fit, it is rounded half
 //! to even. Then the crate drops zeros at the end, 8 at a time while the low 32 bits are 0, then 4, 2 and 1 once each.
-//! This part is tested against the crate, and proved only to end without overflow.
+//! The quotient is proved to be within half a unit of its last place of the exact one (`specs.Quotient`). Which digits
+//! it has within that, and when it is None, are tested against the crate.
 
 use crate::rounding::{limit, power, to_u128, wide};
 use crate::Decimal;
@@ -16,7 +17,13 @@ const LIMIT: u128 = 79_228_162_514_264_337_593_543_950_336;
 
 impl Decimal {
     /// The quotient, or None if the divisor is 0 or the quotient doesn't fit
-    pub fn checked_div(self, other: Decimal) -> Option<Decimal> {
+    pub fn checked_div(self, other: Decimal) -> Option<Decimal>
+        ensures quotient {
+            elim result [
+              Some it ↦ specs.Quotient self.mantissa self.scale other.mantissa other.scale it.mantissa it.scale
+            | None ↦ ⊤ ]
+        }
+    {
         if other.mantissa == 0 {
             return None;
         }
@@ -59,6 +66,7 @@ impl Decimal {
                     }
                     q = next;
                     level += k;
+                    prove! { q * m2 + r ≡ self.mantissa * 10 ^ (level - (self.scale + 28 - other.scale)) };
                 }
             } else {
                 let k = match find_scale(q, level) {
@@ -88,10 +96,11 @@ impl Decimal {
                         let base = next / 10;
                         let digit = next % 10;
                         let up = digit > 5 || (digit == 5 && (left != 0 || base % 2 == 1));
-                        return finish(if up { base + 1 } else { base }, level - 1, negative);
+                        return finish(if up { base + 1 } else { base }, level - 1, negative, self, other);
                     }
                     q = next;
                     r = left;
+                    prove! { q * m2 + r ≡ self.mantissa * 10 ^ (level - (self.scale + 28 - other.scale)) };
                 }
             }
         }
@@ -106,14 +115,21 @@ impl Decimal {
                 level -= 1;
             }
         }
-        finish(q, level, negative)
+        finish(q, level, negative, self, other)
     }
 }
 
 /// The quotient q at scale level - 28, with the crate's zeros at the end dropped: 8 at a time while the low 32 bits
 /// are 0, then 4, 2 and 1 once each
-fn finish(q: u128, level: u32, negative: bool) -> Option<Decimal>
+/// `a` and `b` are the dividend and the divisor, for the contract: q is their quotient at scale level - 28.
+fn finish(q: u128, level: u32, negative: bool, a: Decimal, b: Decimal) -> Option<Decimal>
     requires { (q < 2 ^ 127) × (level ≤ 56) }
+    requires near { 28 ≤ level → specs.Quotient a.mantissa a.scale b.mantissa b.scale q (level - 28) }
+    ensures {
+        elim result [
+          Some it ↦ specs.Quotient a.mantissa a.scale b.mantissa b.scale it.mantissa it.scale
+        | None ↦ ⊤ ]
+    }
 {
     if q >= LIMIT || level < 28 {
         return None;

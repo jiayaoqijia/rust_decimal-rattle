@@ -9,8 +9,9 @@ license: GPL-3.0-only
 `Decimal`: a sign, a mantissa below 2^96 and a scale from 0 to 28, with the answers of the Rust crate `rust_decimal`
 1.43.0. Making decimals, `checked_add`, `checked_sub`, `checked_mul`, the operators `+ - *` and `+= -= *=`, `Ord`,
 `==`, `From` for integers, `to_i64` and the other whole-part conversions, `fract`, `normalize`, the rounding functions
-and `to_string` are proved against definitions in whole numbers, so your own proofs can build on them. `checked_div`,
-`/` and `from_str` are only tested.
+and `to_string` are proved against definitions in whole numbers, so your own proofs can build on them. `checked_div`
+and `/` are proved to give the quotient to half a unit of its last place (`specs.Quotient`); their exact digits, and
+`from_str`, are only tested.
 
 ## Set up
 
@@ -78,6 +79,7 @@ and `scale` (`ℕ`).
 | `a.checked_add(b)` | `Some it ↦ add_sub false a.negative a.mantissa a.scale b.negative … ≡ some (it.negative, it.mantissa, it.scale)` |
 | `a.checked_mul(b)` | The same with `product` |
 | `a + b`, `a * b` | `add_sub false … ≡ some (result.negative, result.mantissa, result.scale)`, or `product`; a panic only where it is `none` |
+| `a.checked_div(b)`, `a / b` | `Some it ↦ Quotient a.mantissa a.scale b.mantissa b.scale it.mantissa it.scale`, which is `Near m (m2 * 10 ^ s1) (m1 * 10 ^ (s2 + k))`: m · m2 · 10^s1 within half of m2 · 10^s1 of m1 · 10^(s2 + k) |
 | `a.to_i64()` | `Some it ↦ it ≡ signed a.negative (a.mantissa / 10 ^ a.scale)` |
 | `a.round_dp(dp)` | `rounded types.MidpointNearestEven dp a.negative a.mantissa a.scale ≡ (result.negative, …)` |
 | `a.to_string()` | `result ≡ text a.negative a.mantissa a.scale` |

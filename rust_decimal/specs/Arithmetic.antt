@@ -94,3 +94,12 @@ same n1 m1 s1 n2 m2 s2 = is_eq (order n1 m1 s1 n2 m2 s2)
 abbrev pub cut : Bool → Bool → ℕ → ℕ → Parts
 cut away negative m s =
     cond (eqb s 0) (negative, m, s) (negative, m / 10 ^ s + cond (away && not (eqb (m % 10 ^ s) 0)) 1 0, 0)
+
+-- m times a is b to within a half of a: m is b / a, rounded to the nearest
+abbrev pub Near : ℕ → ℕ → ℕ → Type 0
+Near m a b = (2 * (m * a) ≤ 2 * b + a) × (2 * b ≤ 2 * (m * a) + a)
+
+-- The mantissa m at scale k is the quotient of m1 at scale s1 by m2 at scale s2, to half a unit of its last place:
+-- |m / 10^k - (m1 / 10^s1) / (m2 / 10^s2)| ≤ 1 / (2 * 10^k)
+abbrev pub Quotient : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Type 0
+Quotient m1 s1 m2 s2 m k = Near m (m2 * 10 ^ s1) (m1 * 10 ^ (s2 + k))

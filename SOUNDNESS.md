@@ -28,7 +28,11 @@ the point. `round_dp_with_strategy` and the functions on top of it give
 **Nothing panics, and every call ends,** except `from_parts`, `new`, `from_i128_with_scale`, `From<i128>`,
 `From<u128>` and the operators, which panic as the crate's do for a scale above 28, a number that doesn't fit or a
 result that doesn't fit. `/` and `/=` may panic, at a divisor of 0 or a quotient that doesn't fit, but the proof
-doesn't say when. This holds for `checked_div` and `from_str` too.
+doesn't say when. The quotient that `checked_div`, `/` and `/=` give is proved to be within half a unit of its last
+place of the exact quotient (`Quotient` in [`specs/Arithmetic.antt`](rust_decimal/specs/Arithmetic.antt)), along every
+way through the crate's long division: the exact first quotient, the digits added a few at a time, the digit dropped
+when one too many fit, the rounding on the remainder, and the zeros dropped at the end. `from_str` is proved only to end
+and give a decimal in range.
 
 **Every program that Bazel builds here has no undefined behaviour, whatever its input.** Those are the ones in
 `example`, `tests/vector_test` and `bench`. None reads or writes out of bounds, or uses freed or uninitialised memory.
@@ -46,7 +50,7 @@ A program of yours that uses the library needs its own build, and gets its own p
 | Question | What there is instead |
 |:--|:--|
 | Are the definitions the crate's? | They follow the crate's source, and 600,000 cases give the crate's answers, in the tests |
-| What do `checked_div`, `/` and `/=` give, and when does `/` panic? | Only that it ends, and that its decimal is in range. The tests compare it with the crate |
+| Which digits and sign do `checked_div`, `/` and `/=` give, and when does `/` panic? | That the quotient is the exact one to half a unit of its last place, but not which last place, the side of a tie or the sign. The tests compare it with the crate |
 | What does `from_str` give? | Only that it ends, and that its decimal is in range. The tests compare it with the crate |
 | Is it fast? | [Benchmarks](README.md#benchmarks), and nothing is proved |
 | Can a program run out of memory or stack? | Nothing. Either one ends the program, and the theorem allows that |

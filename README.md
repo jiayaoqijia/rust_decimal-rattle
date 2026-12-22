@@ -48,9 +48,10 @@
 > **Proved:** making decimals, from integers too; `checked_add`, `checked_sub`, `checked_mul` and the operators `+`,
 > `-`, `*`, `+=`, `-=`, `*=` and unary `-`, which panic only where the checked form gives `None`; `Ord`, `PartialOrd`
 > and `==`; `round_dp` with every rounding strategy, `trunc`, `fract`, `normalize`, `to_i64`, `to_u64`, `to_i128`,
-> `to_u128` and `to_string`. Each is proved against a definition in whole numbers, for every input. **Tested, but not
-> proved:** `checked_div`, `/` and `/=`, and reading a decimal from text, which are proved only to end without
-> overflow. **Missing:** `%`, scientific notation, and the maths of the feature `maths`. The
+> `to_u128` and `to_string`. Each is proved against a definition in whole numbers, for every input. `checked_div`,
+> `/` and `/=` are proved to give the quotient to half a unit of its last place. **Tested, but not proved:** how many
+> decimal places the quotient has, its sign, how a tie is rounded, when it is `None`, and reading a decimal from text,
+> which is proved only to end without overflow. **Missing:** `%`, scientific notation, and the maths of the feature `maths`. The
 > [whole list](#what-is-missing) is below.
 
 `rust_decimal` is the Rust crate for amounts of money and other numbers that must not lose a cent to binary fractions: a
@@ -82,6 +83,7 @@ println!("{}", Decimal::ONE.checked_div(Decimal::new(3, 0)).unwrap().to_string()
 | `round_dp_with_strategy`, `round_dp`, `round`, `trunc`, `floor` and `ceil` round as each of the seven strategies says | **Proved**, for every decimal and number of places |
 | `to_string` writes the digits, the zeros, the point and the sign as the crate does | **Proved** |
 | Every decimal keeps a mantissa below 2^96 and a scale of at most 28, and nothing panics or overflows | **Proved**, except `from_parts` and `new` with a scale above 28, which panic as in the crate |
+| `checked_div`, `/` and `/=` give the quotient to half a unit of its last place | **Proved**, for every input |
 | `checked_div`, `/` and `from_str` give the crate's answers | **Tested**, in 160,000 cases. Proved to end without overflow |
 | It gives the same answers as the Rust crate, in 600,000 cases | **Tested** |
 | It takes less time than the Rust crate to round and to write text, and 1.7 to 3.2 times as long to add, multiply, divide and read text | **Measured**, on one machine |
@@ -200,7 +202,8 @@ flowchart LR
 | `round_dp_with_strategy`, `round_dp`, `round` | `rounded`: the value cut at the given place, and one more where the strategy says so; a scale at or below it is kept, and a 0 is not negative |
 | `trunc`, `floor`, `ceil` | `cut`: the whole part with the sign kept, and one more away from 0 for `floor` of a negative value and `ceil` of a positive one with a fraction |
 | `to_string`, `Display` | `text`: `-` where the sign is set, the digits with zeros in front up to the scale, and a point before the last `scale` of them |
-| `checked_div`, `/`, `/=`, `from_str` | That they end, and that the decimal they give is in range |
+| `checked_div`, `/`, `/=` | `Quotient`: the mantissa m at scale k is within 1 / (2 · 10^k) of the exact quotient, so it is the exact quotient rounded at its last place; they end, and the decimal is in range |
+| `from_str` | That it ends, and that the decimal it gives is in range |
 
 The laws in [`rust_decimal/specs/Laws.antt`](rust_decimal/specs/Laws.antt), such as `fit_small` (a value that already
 fits is kept as it is) and `order_by_sides`, can be cited by a program that uses the library.
@@ -230,12 +233,14 @@ Lines, without comments and blank ones, in `rust_decimal` alone:
 
 | Code | Contracts and specification | Proofs |
 |--:|--:|--:|
-| 865 | 344 | 492 |
+| 868 | 365 | 781 |
 
 Rattle's default tactic closes most goals by itself, with a dozen lemmas of one or two lines each about powers of 10,
 products and rounding. By hand are the order, where the code compares two sums of words and the definition two
 integers; the three ways of the product; and the proof that the text is ASCII, so that it is a `String`. The laws of
-`Ord` come from Rattle's lemmas on the order of integers, by the value at scale 28.
+`Ord` come from Rattle's lemmas on the order of integers, by the value at scale 28. The quotient of the division is by hand too: each
+way through the long division ends in a small lemma about a quotient m, a divisor a and a value b with
+|2 · m · a − 2 · b| ≤ a, and the zeros dropped at the end keep it.
 
 ## Design
 
@@ -344,7 +349,7 @@ below 2^32 and 2^64, scales 0, 1, 2 and 28, and both signs, a negative zero amon
 has the commands.
 
 <details>
-<summary><b>25 planted bugs, and the build refused each of them</b></summary>
+<summary><b>31 planted bugs, and the build refused each of them</b></summary>
 
 | Planted bug | What refused it |
 |:--|:--|
@@ -373,8 +378,14 @@ has the commands.
 | `From<u64>` gives one more | `From`'s contract |
 | unary `-` gives the absolute value | `Neg`'s contract |
 | `*=` adds | the contract of `+` that `*=` now calls |
+| `checked_div` rounds up by two | the proof fails at a computed quotient |
+| `finish` drops three zeros where it should drop four | the proof fails at a computed mantissa |
+| `finish` takes one off the scale for two zeros dropped | the proof fails at a computed scale |
+| An exact quotient gets the sum of the scales | the invariant of `Decimal` |
+| 2^96 is rounded to the wrong tenth | the proof fails at the computed quotient |
+| A step of the long division adds one | the proof fails at a computed step |
 
-Three more were refused too, but by a proof that no longer fit the code's shape, so they are not counted here.
+Four more were refused too, but by a proof that no longer fit the code's shape, so they are not counted here.
 
 </details>
 
@@ -400,11 +411,12 @@ work in 128- and 256-bit words where the crate takes 32-bit shortcuts for small 
 
 ## FAQ
 
-### Why are division and reading text only tested?
+### Why are parts of division and reading text only tested?
 
-Their contracts would have to describe the crate's long division and its reader byte by byte, and the time for this
-port went to the arithmetic that money depends on most. Both are proved to end without overflow and to give a decimal
-in range, and the tests compare them with the crate.
+The quotient of a division is proved to be the exact one rounded at its last place. Which last place the crate picks,
+how it breaks a tie there, and when it gives up are its own choices, and the contract leaves them to the tests. A
+contract for reading would have to describe the crate's reader byte by byte. Reading is proved to end without overflow
+and to give a decimal in range, and the tests compare both with the crate.
 
 ### Is it ready for production?
 
